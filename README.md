@@ -1,8 +1,7 @@
 # Pipra — Private Android Web Browser
 
 **Application ID:** `com.pipra.browser.app`  
-**Developer:** Muhammad Omor  
-**Derived From:** [Injectra](https://github.com/n0obcoders/Injectra.git)  
+**Developer:** Muhammad Omor 
 
 Pipra is a matte-black and silver privacy-focused Android browser built with Kotlin, Android WebView, and Jetpack Compose Material 3.
 
