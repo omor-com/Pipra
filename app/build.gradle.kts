@@ -16,8 +16,12 @@ android {
     applicationId = "com.pipra.browser.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "4.0"
+    versionCode = 12
+    versionName = "5.0"
+
+    ndk {
+      abiFilters += listOf("arm64-v8a", "x86_64")
+    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -45,7 +49,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -55,6 +60,11 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
     }
   }
   compileOptions {
@@ -123,7 +133,8 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // Removed ~18 MB DEX bloat; custom vector icons are served from PipraIcons.kt
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)

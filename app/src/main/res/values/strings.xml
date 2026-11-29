@@ -28,4 +28,5 @@
     <string name="app_lock_title">App Lock</string>
     <string name="privacy_stats_title">Privacy Shield Stats</string>
     <string name="site_permissions_title">Site Permissions</string>
+    <string name="site_security">Site security and protection</string>
 </resources>

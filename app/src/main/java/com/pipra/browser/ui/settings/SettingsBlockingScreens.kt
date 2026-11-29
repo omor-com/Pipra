@@ -21,7 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
+import com.pipra.browser.ui.theme.PipraIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -413,7 +413,7 @@ fun WebsiteBlockingSettingsScreen(state: SettingsUiState, vm: SettingsViewModel)
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
+                            imageVector = if (locked) Icons.Default.Lock else PipraIcons.LockOpen,
                             contentDescription = if (locked) "Locked" else "Unlocked",
                             tint = if (locked) PipraColors.ElectricBlueLight else PipraColors.Success,
                             modifier = Modifier.size(22.dp)

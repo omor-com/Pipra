@@ -11,11 +11,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,30 +27,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Android
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.Html
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import com.pipra.browser.ui.theme.PipraIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -302,7 +288,7 @@ class DownloadFileCenterActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DownloadFileCenterScreen(
     items: List<DownloadItem>,
@@ -374,7 +360,7 @@ private fun DownloadFileCenterScreen(
                             modifier = Modifier.testTag("downloads_clear_history")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.DeleteSweep,
+                                imageVector = PipraIcons.DeleteSweep,
                                 contentDescription = "Clear download history",
                                 tint = PipraColors.SilverMuted
                             )
@@ -428,7 +414,7 @@ private fun DownloadFileCenterScreen(
                                 modifier = Modifier.weight(1f).testTag("open_local_file_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = PipraColors.ElectricBlue)
                             ) {
-                                Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(PipraIcons.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Open File")
                             }
@@ -438,7 +424,7 @@ private fun DownloadFileCenterScreen(
                                 border = BorderStroke(1.dp, PipraColors.SilverBorder)
                             ) {
                                 Icon(
-                                    Icons.Default.FolderOpen,
+                                    PipraIcons.FolderOpen,
                                     contentDescription = null,
                                     tint = PipraColors.SilverPrimary,
                                     modifier = Modifier.size(18.dp)
@@ -473,9 +459,9 @@ private fun DownloadFileCenterScreen(
             }
 
             item {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DownloadFilter.entries.forEach { f ->
                         FilterChip(
@@ -681,7 +667,6 @@ private fun DownloadFileCenterScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadItemCard(
     item: DownloadItem,
@@ -815,17 +800,17 @@ private fun DownloadItemCard(
             }
 
             Spacer(Modifier.height(10.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (item.status) {
                     DownloadStatus.COMPLETED -> {
                         if (fileExists) {
-                            SmallActionChip("Open", Icons.AutoMirrored.Filled.OpenInNew, primary = true, onClick = onOpen)
+                            SmallActionChip("Open", PipraIcons.OpenInNew, primary = true, onClick = onOpen)
                             SmallActionChip("Share", Icons.Default.Share, onClick = onShare)
                             SmallActionChip("Rename", Icons.Default.Edit, onClick = onRename)
-                            SmallActionChip("Folder", Icons.Default.Folder, onClick = onOpenFolder)
+                            SmallActionChip("Folder", PipraIcons.Folder, onClick = onOpenFolder)
                         } else if (item.url.startsWith("http")) {
                             SmallActionChip("Re-download", Icons.Default.Refresh, onClick = onRetry)
                         }
@@ -833,18 +818,18 @@ private fun DownloadItemCard(
                     }
                     DownloadStatus.DOWNLOADING -> {
                         if (item.supportsRange) {
-                            SmallActionChip("Pause", Icons.Default.Pause, primary = true, onClick = onPause)
+                            SmallActionChip("Pause", PipraIcons.Pause, primary = true, onClick = onPause)
                         }
-                        SmallActionChip("Cancel", Icons.Default.Cancel, onClick = onCancel)
+                        SmallActionChip("Cancel", PipraIcons.Cancel, onClick = onCancel)
                     }
                     DownloadStatus.QUEUED -> {
-                        SmallActionChip("Cancel", Icons.Default.Cancel, onClick = onCancel)
+                        SmallActionChip("Cancel", PipraIcons.Cancel, onClick = onCancel)
                     }
                     DownloadStatus.PAUSED -> {
                         if (item.supportsRange) {
                             SmallActionChip("Resume", Icons.Default.PlayArrow, primary = true, onClick = onResume)
                         }
-                        SmallActionChip("Cancel", Icons.Default.Cancel, onClick = onCancel)
+                        SmallActionChip("Cancel", PipraIcons.Cancel, onClick = onCancel)
                     }
                     DownloadStatus.FAILED, DownloadStatus.CANCELED -> {
                         SmallActionChip("Retry", Icons.Default.Refresh, primary = true, onClick = onRetry)
@@ -880,13 +865,13 @@ private fun fileTypeIcon(name: String, mime: String): ImageVector {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     val m = mime.lowercase(Locale.ROOT)
     return when {
-        ext == "html" || ext == "htm" || m == "text/html" -> Icons.Default.Html
-        ext == "pdf" || m == "application/pdf" -> Icons.Default.PictureAsPdf
-        ext == "zip" || m.contains("zip") -> Icons.Default.FolderZip
-        ext == "apk" || m.contains("package-archive") -> Icons.Default.Android
-        ext in setOf("json", "xml", "css", "js", "mjs") -> Icons.Default.Code
-        m.startsWith("image/") || ext in setOf("png", "jpg", "jpeg", "webp", "gif", "svg") -> Icons.Default.Image
-        m.startsWith("text/") || ext in setOf("txt", "md", "log", "csv") -> Icons.Default.Description
-        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+        ext == "html" || ext == "htm" || m == "text/html" -> PipraIcons.Html
+        ext == "pdf" || m == "application/pdf" -> PipraIcons.PictureAsPdf
+        ext == "zip" || m.contains("zip") -> PipraIcons.FolderZip
+        ext == "apk" || m.contains("package-archive") -> PipraIcons.Android
+        ext in setOf("json", "xml", "css", "js", "mjs") -> PipraIcons.Code
+        m.startsWith("image/") || ext in setOf("png", "jpg", "jpeg", "webp", "gif", "svg") -> PipraIcons.Image
+        m.startsWith("text/") || ext in setOf("txt", "md", "log", "csv") -> PipraIcons.Description
+        else -> PipraIcons.InsertDriveFile
     }
 }

@@ -441,7 +441,7 @@ fun AboutPipraScreen() {
                         color = PipraColors.SilverPrimary
                     )
                     Text(
-                        text = "Private Android Web Browser · v4.0",
+                        text = "Private Android Web Browser · v5.0",
                         style = MaterialTheme.typography.bodyMedium,
                         color = PipraColors.ElectricBlueLight
                     )
@@ -554,7 +554,7 @@ fun AboutPipraScreen() {
     }
 }
 
-private const val PIPRA_PRIVACY_POLICY = """Pipra Browser Privacy Policy (v3.0) · Updated for v4.0
+private const val PIPRA_PRIVACY_POLICY = """Pipra Browser Privacy Policy (v3.0) · Updated for v5.0
 
 1. Zero Telemetry & No Accounts
 Pipra does not require registration or sign-in, contains no third-party analytics SDKs, and does not collect or transmit personal browsing history, search queries, bookmarks, or downloaded filenames to the developer.
@@ -576,7 +576,7 @@ Developer: Muhammad Omor
 Email: muhammedomor.dev@gmail.com
 Source: https://github.com/omor-com/Pipra"""
 
-private const val PIPRA_TERMS_AND_CONDITIONS = """Pipra Browser Terms & Conditions (v4.0)
+private const val PIPRA_TERMS_AND_CONDITIONS = """Pipra Browser Terms & Conditions (v5.0)
 
 1. Scope of Service
 Pipra is an open-source privacy-focused Android browser developed by Muhammad Omor and provided "as is" without warranties of any kind.

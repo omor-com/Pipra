@@ -78,7 +78,8 @@ object BrowserV4Dialogs {
         onNewTab: () -> Unit,
         onNewPrivateWindow: () -> Unit,
         onReopenClosed: () -> Unit,
-        onCloseOthers: () -> Unit
+        onCloseOthers: () -> Unit,
+        onSwitchToNormal: () -> Unit = {}
     ) {
         val bg = activity.getColor(if (isPrivate) R.color.private_dark else if (isDark) R.color.pipra_dark_bg else R.color.pipra_light_bg)
         val cardBg = activity.getColor(if (isPrivate) R.color.private_bar else if (isDark) R.color.pipra_dark_card else R.color.pipra_light_card)
@@ -93,6 +94,44 @@ object BrowserV4Dialogs {
             setBackgroundColor(bg)
             setPadding(dp(activity, 16), dp(activity, 14), dp(activity, 16), dp(activity, 20))
         }
+
+        // Firefox-style Normal | Private mode pill switcher at top
+        val modeBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(activity, 12))
+        }
+        modeBar.addView(chipButton(
+            activity = activity,
+            label = "Normal",
+            bgColor = if (!isPrivate) accent else cardBg,
+            textColor = if (!isPrivate) Color.WHITE else textDim,
+            borderColor = if (!isPrivate) accent else border
+        ) {
+            if (isPrivate) {
+                sheet.dismiss()
+                onSwitchToNormal()
+            }
+        }.apply {
+            minimumHeight = dp(activity, 48)
+            layoutParams = LinearLayout.LayoutParams(0, dp(activity, 48), 1f).apply { marginEnd = dp(activity, 8) }
+        })
+        modeBar.addView(chipButton(
+            activity = activity,
+            label = "Private",
+            bgColor = if (isPrivate) Color.parseColor("#4F46E5") else cardBg,
+            textColor = if (isPrivate) Color.WHITE else textDim,
+            borderColor = if (isPrivate) Color.parseColor("#4F46E5") else border
+        ) {
+            if (!isPrivate) {
+                sheet.dismiss()
+                onNewPrivateWindow()
+            }
+        }.apply {
+            minimumHeight = dp(activity, 48)
+            layoutParams = LinearLayout.LayoutParams(0, dp(activity, 48), 1f)
+        })
+        root.addView(modeBar)
 
         val headerRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -782,6 +821,153 @@ object BrowserV4Dialogs {
             .create()
         dialog.setOnDismissListener { finishOnce(false, false) }
         dialog.show()
+    }
+
+    fun showSiteSecuritySheet(
+        activity: Activity,
+        themedCtx: Context,
+        url: String?,
+        blockedOnTab: Int,
+        isPrivate: Boolean,
+        isDark: Boolean,
+        store: Store,
+        sitePermissions: SitePermissionManager,
+        onToggleSiteShield: (host: String) -> Unit,
+        onClearSiteCookies: (host: String) -> Unit,
+        onOpenSitePermissions: () -> Unit,
+        onOpenPrivacyStats: () -> Unit
+    ) {
+        val bg = activity.getColor(if (isPrivate) R.color.private_dark else if (isDark) R.color.pipra_dark_bg else R.color.pipra_light_bg)
+        val cardBg = activity.getColor(if (isPrivate) R.color.private_bar else if (isDark) R.color.pipra_dark_card else R.color.pipra_light_card)
+        val text = activity.getColor(if (isDark || isPrivate) R.color.pipra_dark_text else R.color.pipra_light_text)
+        val textDim = activity.getColor(if (isDark || isPrivate) R.color.pipra_dark_text_dim else R.color.pipra_light_text_dim)
+        val border = activity.getColor(if (isDark || isPrivate) R.color.pipra_dark_border else R.color.pipra_light_border)
+        val accent = activity.getColor(if (isDark || isPrivate) R.color.pipra_dark_accent else R.color.pipra_light_accent)
+
+        val sheet = BottomSheetDialog(themedCtx)
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 22))
+        }
+
+        val isHttpUrl = url != null && (url.startsWith("https://") || url.startsWith("http://"))
+        val isSecure = url != null && url.startsWith("https://")
+        val host = if (isHttpUrl) DomainUtils.extractHostFromUrl(url!!) else null
+
+        root.addView(TextView(activity).apply {
+            this.text = host ?: if (isPrivate) "Pipra Private Home" else "Pipra Home"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(text)
+            setPadding(0, 0, 0, dp(activity, 4))
+        })
+
+        val statusCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(activity, 14).toFloat()
+                setColor(cardBg)
+                setStroke(dp(activity, 1), border)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(activity, 12) }
+        }
+
+        statusCard.addView(TextView(activity).apply {
+            this.text = when {
+                !isHttpUrl -> "Local Start Page · Zero network requests"
+                isSecure -> "Connection is secure (HTTPS)"
+                else -> "Warning: Connection is unencrypted (HTTP)"
+            }
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(
+                when {
+                    !isHttpUrl || isSecure -> Color.parseColor("#16A34A")
+                    else -> Color.parseColor("#D97706")
+                }
+            )
+            setPadding(0, 0, 0, dp(activity, 6))
+        })
+
+        statusCard.addView(TextView(activity).apply {
+            val shieldState = if (store.shieldsEnabled) {
+                "Enhanced Tracking Protection ON (${store.adBlockMode.label})"
+            } else {
+                "Enhanced Tracking Protection OFF"
+            }
+            this.text = "$shieldState\nTrackers & ads blocked on this tab: $blockedOnTab"
+            textSize = 13f
+            setTextColor(textDim)
+        })
+        root.addView(statusCard)
+
+        if (host != null && !isPrivate) {
+            val isException = store.isAdBlockException(host)
+            root.addView(Button(themedCtx).apply {
+                this.text = if (isException) "Enable Ad Blocker on $host" else "Pause Ad Blocker on $host"
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 48)).apply {
+                    bottomMargin = dp(activity, 8)
+                }
+                setOnClickListener {
+                    sheet.dismiss()
+                    onToggleSiteShield(host)
+                }
+            })
+
+            val hostPerms = sitePermissions.listEntries().filter { it.host.equals(host, ignoreCase = true) }
+            if (hostPerms.isNotEmpty()) {
+                val summary = hostPerms.joinToString(" · ") { "${it.type.label}: ${it.decision.label}" }
+                root.addView(TextView(activity).apply {
+                    this.text = "Saved Permissions: $summary"
+                    textSize = 12f
+                    setTextColor(textDim)
+                    setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 8))
+                })
+            }
+
+            root.addView(Button(themedCtx).apply {
+                this.text = "Clear Cookies & Data for $host"
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 48)).apply {
+                    bottomMargin = dp(activity, 8)
+                }
+                setOnClickListener {
+                    sheet.dismiss()
+                    onClearSiteCookies(host)
+                }
+            })
+
+            root.addView(Button(themedCtx).apply {
+                this.text = "Site Permissions Settings"
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 48)).apply {
+                    bottomMargin = dp(activity, 8)
+                }
+                setOnClickListener {
+                    sheet.dismiss()
+                    onOpenSitePermissions()
+                }
+            })
+        }
+
+        if (!isPrivate) {
+            root.addView(Button(themedCtx).apply {
+                this.text = "View Privacy Shield Report"
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 48))
+                setOnClickListener {
+                    sheet.dismiss()
+                    onOpenPrivacyStats()
+                }
+            })
+        }
+
+        sheet.setContentView(root)
+        sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        sheet.show()
     }
 
     private fun chipButton(

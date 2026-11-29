@@ -1,5 +1,6 @@
 package com.pipra.browser.ui.settings
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,12 +24,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +46,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.pipra.browser.MainActivity
+import com.pipra.browser.ui.theme.PipraIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,11 +71,74 @@ import com.pipra.browser.ui.theme.PipraColors
 
 @Composable
 fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var xpiUrlInput by remember { mutableStateOf("") }
+    var allowPrivatePrompt by remember { mutableStateOf(false) }
     val pickXpi = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) vm.installExtensionFromUri(uri)
     }
     val installedIds = remember(state.installedExtensions) { state.installedExtensions.map { it.id }.toSet() }
+
+    state.pendingExtensionPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = {
+                allowPrivatePrompt = false
+                vm.respondExtensionPrompt(granted = false, allowPrivate = false)
+            },
+            title = { Text("Install \"${prompt.name}\"?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Version ${prompt.version}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PipraColors.SilverMuted
+                    )
+                    if (prompt.permissions.isEmpty() && prompt.origins.isEmpty()) {
+                        Text("No special site permissions requested.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        if (prompt.permissions.isNotEmpty()) {
+                            Text("Permissions:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            prompt.permissions.take(6).forEach { p ->
+                                Text("• $p", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (prompt.origins.isNotEmpty()) {
+                            Text("Site Access:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            prompt.origins.take(4).forEach { o ->
+                                Text("• $o", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = allowPrivatePrompt,
+                            onCheckedChange = { allowPrivatePrompt = it },
+                            colors = CheckboxDefaults.colors(checkedColor = PipraColors.ElectricBlue)
+                        )
+                        Text("Allow in Private Windows", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val priv = allowPrivatePrompt
+                        allowPrivatePrompt = false
+                        vm.respondExtensionPrompt(granted = true, allowPrivate = priv)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PipraColors.ElectricBlue)
+                ) { Text("Install") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        allowPrivatePrompt = false
+                        vm.respondExtensionPrompt(granted = false, allowPrivate = false)
+                    }
+                ) { Text("Cancel") }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -86,7 +151,7 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
         item {
             SectionCard("Install Firefox Extension (.xpi)") {
                 Text(
-                    text = "Pipra supports Mozilla GeckoView WebExtensions. Install from addons.mozilla.org URL, a local .xpi file, or pick from the curated catalog below.",
+                    text = "Pipra supports Mozilla GeckoView WebExtensions. Paste an addons.mozilla.org page or .xpi link, pick a local .xpi file, or install directly from the catalog or Mozilla Add-ons store.",
                     style = MaterialTheme.typography.bodySmall,
                     color = PipraColors.SilverMuted
                 )
@@ -95,7 +160,7 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
                     value = xpiUrlInput,
                     onValueChange = { xpiUrlInput = it },
                     label = { Text("Direct .xpi or addons.mozilla.org URL") },
-                    placeholder = { Text("https://addons.mozilla.org/.../latest.xpi") },
+                    placeholder = { Text("https://addons.mozilla.org/.../ublock-origin/") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("extension_url_input"),
                     colors = pipraTextFieldColors()
@@ -123,12 +188,28 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
                         border = BorderStroke(1.dp, PipraColors.SilverBorder),
                         modifier = Modifier.testTag("extension_pick_file_btn")
                     ) {
-                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = PipraColors.SilverPrimary)
+                        Icon(PipraIcons.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = PipraColors.SilverPrimary)
                         Spacer(Modifier.width(6.dp))
                         Text("Local .xpi", color = PipraColors.SilverPrimary)
                     }
                 }
-                state.extensionStatus?.let { msg ->
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(context, MainActivity::class.java).apply {
+                            putExtra(MainActivity.EXTRA_OPEN_URL, PipraExtensionManager.AMO_STORE_URL)
+                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                        context.startActivity(intent)
+                    },
+                    border = BorderStroke(1.dp, PipraColors.SilverBorder),
+                    modifier = Modifier.fillMaxWidth().testTag("extension_browse_amo_btn")
+                ) {
+                    Icon(PipraIcons.Public, contentDescription = null, modifier = Modifier.size(16.dp), tint = PipraColors.ElectricBlueLight)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Browse Mozilla Add-ons Store (AMO)", color = PipraColors.ElectricBlueLight)
+                }
+                (state.extensionProgress ?: state.extensionStatus)?.let { msg ->
                     Spacer(Modifier.height(8.dp))
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = PipraColors.ElectricBlueLight)
                 }
@@ -149,7 +230,7 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
             item {
                 InfoBanner(
                     title = "No Extensions Installed",
-                    body = "Install uBlock Origin, Dark Reader, or any compatible .xpi add-on above. Note that extension installs require active browser runtime and internet access for remote AMO downloads."
+                    body = "Install uBlock Origin, Dark Reader, or any compatible .xpi add-on below or directly from Mozilla Add-ons."
                 )
             }
         } else {
@@ -162,7 +243,7 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Extension, contentDescription = null, tint = PipraColors.ElectricBlueLight, modifier = Modifier.size(22.dp))
+                            Icon(PipraIcons.Extension, contentDescription = null, tint = PipraColors.ElectricBlueLight, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("${ext.name} · v${ext.version}", style = MaterialTheme.typography.titleMedium, color = PipraColors.SilverPrimary)
@@ -363,7 +444,7 @@ fun FocusScheduleSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
                         colors = ButtonDefaults.buttonColors(containerColor = PipraColors.Danger),
                         modifier = Modifier.fillMaxWidth().testTag("pomodoro_stop_btn")
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(PipraIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Stop Pomodoro Session")
                     }

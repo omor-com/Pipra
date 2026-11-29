@@ -44,12 +44,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import com.example.R
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.pipra.browser.ui.home.PipraHomeScreen
+import com.pipra.browser.ui.home.PipraHomeState
+import com.pipra.browser.ui.theme.PipraTheme
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -73,6 +80,7 @@ open class MainActivity : AppCompatActivity() {
     companion object {
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0"
+        const val EXTRA_OPEN_URL = "open_url"
         private const val PRIVATE_HOME = "about:blank"
         private const val DONATE_URL = "https://www.supportkori.com/muhammedomor"
         private const val MAX_CLOSED_TABS = 20
@@ -133,16 +141,21 @@ open class MainActivity : AppCompatActivity() {
     private lateinit var devDialogs: BrowserDevDialogs
     private lateinit var geckoRuntime: GeckoRuntime
     private lateinit var geckoView: GeckoView
+    private lateinit var homeOverlayView: ComposeView
+    private val homeState = mutableStateOf(PipraHomeState())
 
     private lateinit var rootView: View
     private lateinit var tabStrip: View
     private lateinit var toolbarRow: View
+    private lateinit var urlPillContainer: LinearLayout
     private lateinit var webContainer: FrameLayout
     private lateinit var tabBar: LinearLayout
     private lateinit var urlBar: AutoCompleteTextView
     private lateinit var btnBack: ImageButton
     private lateinit var btnForward: ImageButton
     private lateinit var btnHome: ImageButton
+    private lateinit var btnSiteSecurity: ImageButton
+    private lateinit var btnReader: ImageButton
     private lateinit var btnReload: ImageButton
     private lateinit var btnTabs: View
     private lateinit var txtTabsCount: TextView
@@ -243,26 +256,32 @@ open class MainActivity : AppCompatActivity() {
             runtime = geckoRuntime,
             onInstallPrompt = { ext, perms, origins, cb ->
                 runOnUiThread {
-                    BrowserV4Dialogs.showExtensionInstallConsentDialog(
-                        activity = this,
-                        themedCtx = themedContext(),
-                        extension = ext,
-                        permissions = perms,
-                        origins = origins,
-                        onDecision = cb
-                    )
+                    if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        BrowserV4Dialogs.showExtensionInstallConsentDialog(
+                            activity = this,
+                            themedCtx = themedContext(),
+                            extension = ext,
+                            permissions = perms,
+                            origins = origins,
+                            onDecision = cb
+                        )
+                    }
                 }
             },
             onPopupSession = { ext, popupSession ->
                 runOnUiThread {
-                    BrowserV4Dialogs.showExtensionPopupDialog(
-                        activity = this,
-                        themedCtx = themedContext(),
-                        extension = ext,
-                        popupSession = popupSession
-                    )
+                    if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        PipraExtensionManager.clearPendingPopup()
+                        BrowserV4Dialogs.showExtensionPopupDialog(
+                            activity = this,
+                            themedCtx = themedContext(),
+                            extension = ext,
+                            popupSession = popupSession
+                        )
+                    }
                 }
-            }
+            },
+            context = this
         )
 
         cookieDialogs = BrowserCookieDialogs(
@@ -299,6 +318,7 @@ open class MainActivity : AppCompatActivity() {
 
         tabStrip = findViewById(R.id.tabStrip)
         toolbarRow = findViewById(R.id.toolbarRow)
+        urlPillContainer = findViewById(R.id.urlPillContainer)
         webContainer = findViewById(R.id.webContainer)
         tabBar = findViewById(R.id.tabBar)
         urlBar = findViewById(R.id.urlBar)
@@ -310,6 +330,8 @@ open class MainActivity : AppCompatActivity() {
         btnBack = findViewById(R.id.btnBack)
         btnForward = findViewById(R.id.btnForward)
         btnHome = findViewById(R.id.btnHome)
+        btnSiteSecurity = findViewById(R.id.btnSiteSecurity)
+        btnReader = findViewById(R.id.btnReader)
         btnReload = findViewById(R.id.btnReload)
         btnTabs = findViewById(R.id.btnTabs)
         txtTabsCount = findViewById(R.id.txtTabsCount)
@@ -327,17 +349,80 @@ open class MainActivity : AppCompatActivity() {
         }
         webContainer.addView(geckoView)
 
+        homeOverlayView = ComposeView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                val effectiveMode = if (isPrivate) AppThemeMode.DARK else store.themeMode
+                PipraTheme(themeMode = effectiveMode) {
+                    PipraHomeScreen(
+                        state = homeState.value,
+                        onSearchSubmit = { input ->
+                            val targetTab = current() ?: return@PipraHomeScreen
+                            val resolved = DomainUtils.resolveOmniboxInput(input, store.searchTemplate(), homeUrl)
+                            navigate(targetTab, resolved)
+                        },
+                        onSelectEngine = { engine ->
+                            store.searchEngine = engine
+                            refreshHomeState()
+                            toast("Search engine: ${store.searchEngine}")
+                        },
+                        onAddCustomEngine = {
+                            current()?.let { promptCustomSearchEngine(it) }
+                        },
+                        onOpenUrl = { targetUrl ->
+                            val targetTab = current()
+                            if (targetTab != null) navigate(targetTab, targetUrl) else createTab(targetUrl)
+                        },
+                        onOpenOfflineBookmark = { bm ->
+                            if (bm.hasOfflineCopy && isDeviceOffline()) {
+                                openOfflineSavedPage(bm)
+                            } else {
+                                val targetTab = current()
+                                if (targetTab != null) navigate(targetTab, bm.url) else createTab(bm.url)
+                            }
+                        },
+                        onOpenBookmarks = { showBookmarks() },
+                        onOpenHistory = { showHistory() },
+                        onOpenDownloads = { openDownloads() },
+                        onOpenExtensions = { openSettingsSection("EXTENSIONS") },
+                        onTriggerExtension = { id ->
+                            if (!PipraExtensionManager.triggerAction(id)) {
+                                openSettingsSection("EXTENSIONS")
+                            }
+                        },
+                        onOpenFocusMode = { openSettingsSection("FOCUS_SCHEDULE") },
+                        onOpenPrivacyStats = { openSettingsSection("PRIVACY_STATS") },
+                        onOpenGame = { startActivity(Intent(this@MainActivity, OfflineGameActivity::class.java)) },
+                        onOpenSettings = { openSettingsSection(null) },
+                        onTogglePrivateWindow = {
+                            if (isPrivate) closeWindow() else openPrivateWindow()
+                        }
+                    )
+                }
+            }
+        }
+        webContainer.addView(homeOverlayView)
+
         if (isPrivate) applyPrivateLook() else applyThemeLook()
         tabStrip.visibility = if (store.showTabStrip) View.VISIBLE else View.GONE
         applyToolbarPosition()
 
-        CookieManager.getInstance().setAcceptCookie(true)
+        try { CookieManager.getInstance().setAcceptCookie(true) } catch (_: Throwable) {}
 
         btnReload.setOnClickListener {
             val tab = current() ?: return@setOnClickListener
-            if (tab.currentUrl == Store.DEFAULT_HOMEPAGE) loadInto(tab, Store.DEFAULT_HOMEPAGE)
-            else tab.session.reload()
+            if (isTabOnHome(tab)) {
+                refreshHomeState()
+            } else {
+                tab.session.reload()
+            }
         }
+        btnSiteSecurity.setOnClickListener { showSiteSecurity() }
+        btnReader.setOnClickListener { openReaderModeCurrent() }
         btnNewTab.setOnClickListener { createTab(homeUrl) }
         btnTabs.setOnClickListener { showTabSwitcher() }
         btnMenu.setOnClickListener { showMenu() }
@@ -348,6 +433,9 @@ open class MainActivity : AppCompatActivity() {
         btnBack.setOnLongClickListener { showNavHistory(); true }
         btnForward.setOnLongClickListener { showNavHistory(); true }
 
+        urlBar.setOnFocusChangeListener { _, _ ->
+            updateUrlPillDecorations()
+        }
         urlBar.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
                 loadUserInput(urlBar.text.toString()); true
@@ -366,6 +454,7 @@ open class MainActivity : AppCompatActivity() {
                     }
                     findBar.visibility == View.VISIBLE -> closeFind()
                     tab != null && tab.canGoBack -> tab.session.goBack()
+                    tab != null && !isTabOnHome(tab) -> loadInto(tab, homeUrl)
                     tabs.size > 1 -> closeTab(currentIndex)
                     else -> closeWindow()
                 }
@@ -401,17 +490,19 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::geckoRuntime.isInitialized) {
+            PipraExtensionManager.refreshInstalled(geckoRuntime)
+        }
+        if (::store.isInitialized) {
+            refreshHomeState()
+        }
         if (pausedOnce && ::store.isInitialized) {
             tabStrip.visibility = if (store.showTabStrip) View.VISIBLE else View.GONE
             applyToolbarPosition()
             restoreToolbarVisibility()
             if (!isPrivate) applyThemeLook()
             applySettingsToAllTabs()
-            tabs.forEach { tab ->
-                if (tab.currentUrl == Store.DEFAULT_HOMEPAGE) {
-                    loadInto(tab, Store.DEFAULT_HOMEPAGE)
-                }
-            }
+            syncHomeOverlayVisibility()
             current()?.let { tab ->
                 val url = tab.currentUrl
                 if (url != null && checkBlockedAndRender(tab, url)) {
@@ -469,6 +560,11 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun incomingUrl(intent: Intent?): String? {
+        val extra = intent?.getStringExtra(EXTRA_OPEN_URL)
+        if (!extra.isNullOrBlank()) {
+            val s = Uri.parse(extra).scheme?.lowercase()
+            if (s == "http" || s == "https") return extra
+        }
         val data = intent?.data ?: return null
         val scheme = data.scheme?.lowercase()
         return if (scheme == "http" || scheme == "https") data.toString() else null
@@ -555,11 +651,12 @@ open class MainActivity : AppCompatActivity() {
 
         val pillBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(20).toFloat()
+            cornerRadius = dp(24).toFloat()
             setColor(cardInactive)
             setStroke(dp(1), border)
         }
-        urlBar.background = pillBg
+        urlPillContainer.background = pillBg
+        urlBar.background = null
         urlBar.setTextColor(text)
         urlBar.setHintTextColor(textDim)
 
@@ -575,9 +672,10 @@ open class MainActivity : AppCompatActivity() {
         progress.progressTintList = ColorStateList.valueOf(accent)
 
         val iconTint = ColorStateList.valueOf(text)
-        listOf(btnBack, btnForward, btnHome, btnReload, btnMenu, btnNewTab, findPrev, findNext, findClose).forEach {
+        listOf(btnBack, btnForward, btnHome, btnReader, btnReload, btnMenu, btnNewTab, findPrev, findNext, findClose).forEach {
             it.imageTintList = iconTint
         }
+        updateUrlPillDecorations()
         styleTabCounterBadge(text, cardInactive)
 
         val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -585,6 +683,7 @@ open class MainActivity : AppCompatActivity() {
         controller.isAppearanceLightNavigationBars = !dark
 
         refreshTabChipsAppearance()
+        refreshHomeState()
     }
 
     private fun applyPrivateLook() {
@@ -603,24 +702,27 @@ open class MainActivity : AppCompatActivity() {
         urlBar.hint = getString(R.string.private_hint)
         urlBar.setTextColor(text)
         urlBar.setHintTextColor(textDim)
-        urlBar.background = GradientDrawable().apply {
+        urlBar.background = null
+        urlPillContainer.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(20).toFloat()
+            cornerRadius = dp(24).toFloat()
             setColor(getColor(R.color.pipra_dark_tab_inactive))
             setStroke(dp(1), border)
         }
         btnHome.setImageResource(R.drawable.ic_private)
 
         val iconTint = ColorStateList.valueOf(text)
-        listOf(btnBack, btnForward, btnHome, btnReload, btnMenu, btnNewTab, findPrev, findNext, findClose).forEach {
+        listOf(btnBack, btnForward, btnHome, btnReader, btnReload, btnMenu, btnNewTab, findPrev, findNext, findClose).forEach {
             it.imageTintList = iconTint
         }
+        updateUrlPillDecorations()
         styleTabCounterBadge(text, getColor(R.color.pipra_dark_tab_inactive))
 
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = false
         refreshTabChipsAppearance()
+        refreshHomeState()
     }
 
     private fun styleTabCounterBadge(textColor: Int, fillColor: Int) {
@@ -714,7 +816,103 @@ open class MainActivity : AppCompatActivity() {
 
     private fun loadHtml(tab: Tab, html: String, routeTag: String) {
         tab.internalRoute = routeTag
+        if (tab === current()) syncHomeOverlayVisibility()
         tab.session.load(GeckoSession.Loader().data(html, "text/html"))
+    }
+
+    private fun isTabOnHome(tab: Tab?): Boolean {
+        if (tab == null) return false
+        return tab.internalRoute == Store.DEFAULT_HOMEPAGE || tab.internalRoute == PRIVATE_HOME
+    }
+
+    private fun refreshHomeState() {
+        if (!::store.isInitialized) return
+        homeState.value = PipraHomeState(
+            isPrivate = isPrivate,
+            activeEngine = store.searchEngine,
+            availableEngines = store.availableSearchEngines(),
+            bookmarks = if (isPrivate) emptyList() else store.bookmarks(),
+            recentHistory = if (isPrivate) emptyList() else store.history(),
+            privacyStats = privacyStats.snapshot(),
+            pomodoro = focusSchedule.pomodoroState(),
+            extensions = PipraExtensionManager.installed.value
+        )
+    }
+
+    private fun syncHomeOverlayVisibility() {
+        if (!::homeOverlayView.isInitialized || !::geckoView.isInitialized) return
+        val onHome = isTabOnHome(current())
+        if (onHome) {
+            refreshHomeState()
+            homeOverlayView.visibility = View.VISIBLE
+            geckoView.visibility = View.INVISIBLE
+            progress.visibility = View.GONE
+        } else {
+            homeOverlayView.visibility = View.GONE
+            geckoView.visibility = View.VISIBLE
+        }
+        updateUrlPillDecorations()
+    }
+
+    private fun updateUrlPillDecorations() {
+        if (!::btnSiteSecurity.isInitialized || !::btnReader.isInitialized || !::btnReload.isInitialized) return
+        val tab = current()
+        val url = tab?.currentUrl
+        val isHttp = url != null && (url.startsWith("https://") || url.startsWith("http://")) && !isTabOnHome(tab)
+        val isHttps = url != null && url.startsWith("https://") && !isTabOnHome(tab)
+        val editing = urlBar.hasFocus()
+
+        if (editing) {
+            btnReader.visibility = View.GONE
+            btnReload.visibility = View.GONE
+        } else {
+            btnReader.visibility = if (isHttp) View.VISIBLE else View.GONE
+            btnReload.visibility = View.VISIBLE
+        }
+
+        val dimTint = getColor(if (isDarkUi()) R.color.pipra_dark_text_dim else R.color.pipra_light_text_dim)
+        when {
+            !isHttp -> {
+                btnSiteSecurity.setImageResource(R.drawable.ic_shield_lock)
+                btnSiteSecurity.imageTintList = ColorStateList.valueOf(dimTint)
+            }
+            isHttps -> {
+                btnSiteSecurity.setImageResource(R.drawable.ic_shield_lock)
+                btnSiteSecurity.imageTintList = ColorStateList.valueOf(android.graphics.Color.parseColor("#16A34A"))
+            }
+            else -> {
+                btnSiteSecurity.setImageResource(R.drawable.ic_lock_open)
+                btnSiteSecurity.imageTintList = ColorStateList.valueOf(android.graphics.Color.parseColor("#D97706"))
+            }
+        }
+    }
+
+    private fun showSiteSecurity() {
+        val tab = current()
+        val url = if (isTabOnHome(tab)) null else tab?.currentUrl
+        BrowserV4Dialogs.showSiteSecuritySheet(
+            activity = this,
+            themedCtx = themedContext(),
+            url = url,
+            blockedOnTab = tab?.blocked?.get() ?: 0,
+            isPrivate = isPrivate,
+            isDark = isDarkUi(),
+            store = store,
+            sitePermissions = sitePermissions,
+            onToggleSiteShield = { host ->
+                val isException = store.isAdBlockException(host)
+                if (isException) store.removeAdBlockException(host) else store.addAdBlockException(host)
+                tab?.session?.reload()
+                toast(if (isException) "Ad Blocker enabled on $host" else "Ad Blocker paused on $host")
+            },
+            onClearSiteCookies = { host ->
+                CookieManager.getInstance().removeSessionCookies(null)
+                CookieManager.getInstance().flush()
+                toast("Cleared session cookies for $host")
+            },
+            onOpenSitePermissions = { openSettingsSection("SITE_PERMISSIONS") },
+            onOpenPrivacyStats = { openSettingsSection("PRIVACY_STATS") }
+        )
     }
 
     private fun checkBlockedAndRender(tab: Tab, url: String): Boolean {
@@ -825,14 +1023,28 @@ open class MainActivity : AppCompatActivity() {
                     val internal = tab.internalRoute
                     if (internal == Store.DEFAULT_HOMEPAGE || internal == PRIVATE_HOME || internal == "about:blocked") {
                         tab.currentUrl = if (internal == "about:blocked") "about:blank" else internal
-                        if (tab === current()) setUrlBarText("")
+                        if (tab === current()) {
+                            setUrlBarText("")
+                            syncHomeOverlayVisibility()
+                        }
                     } else if (internal == "about:error" && tab.lastFailedUrl != null) {
                         tab.currentUrl = tab.lastFailedUrl
-                        if (tab === current()) setUrlBarText(tab.lastFailedUrl.orEmpty())
+                        if (tab === current()) {
+                            setUrlBarText(tab.lastFailedUrl.orEmpty())
+                            syncHomeOverlayVisibility()
+                        }
+                    }
+                    return
+                }
+                if (url == "about:blank" && isTabOnHome(tab)) {
+                    if (tab === current()) {
+                        setUrlBarText("")
+                        syncHomeOverlayVisibility()
                     }
                     return
                 }
                 tab.internalRoute = null
+                if (tab === current()) syncHomeOverlayVisibility()
                 if (checkBlockedAndRender(tab, url)) {
                     if (tab === current()) {
                         setUrlBarText("")
@@ -847,6 +1059,7 @@ open class MainActivity : AppCompatActivity() {
                 if (tab === current()) {
                     if (!urlBar.hasFocus()) setUrlBarText(displayUrl(url))
                     updateNavButtons()
+                    updateUrlPillDecorations()
                 }
             }
 
@@ -983,10 +1196,14 @@ open class MainActivity : AppCompatActivity() {
                             .setTitle("Browser Extension Detected")
                             .setMessage("Install this Firefox/GeckoView extension directly into Pipra, or save the .xpi file?")
                             .setPositiveButton("Install Extension") { _, _ ->
-                                PipraExtensionManager.installFromUrl(uriStr) { res ->
+                                toast("Downloading extension…")
+                                PipraExtensionManager.installFromUrl(this@MainActivity, uriStr, store) { res ->
                                     runOnUiThread {
                                         res.fold(
-                                            onSuccess = { ext -> toast("Installed ${ext.name}") },
+                                            onSuccess = { ext ->
+                                                refreshHomeState()
+                                                toast("Installed ${ext.name}")
+                                            },
                                             onFailure = { err -> toast(err.message ?: "Extension install failed") }
                                         )
                                     }
@@ -1318,6 +1535,34 @@ open class MainActivity : AppCompatActivity() {
             return true
         }
 
+        if (mainFrame && PipraExtensionManager.isAmoDownloadUrl(rawStr)) {
+            runOnUiThread {
+                AlertDialog.Builder(themedContext())
+                    .setTitle("Install Firefox Add-on?")
+                    .setMessage("Download and install this extension directly into Pipra Browser?")
+                    .setPositiveButton("Install Extension") { _, _ ->
+                        toast("Downloading extension…")
+                        PipraExtensionManager.installFromUrl(this@MainActivity, rawStr, store) { res ->
+                            runOnUiThread {
+                                res.fold(
+                                    onSuccess = { ext ->
+                                        refreshHomeState()
+                                        toast("Installed ${ext.name}")
+                                    },
+                                    onFailure = { err -> toast(err.message ?: "Extension install failed") }
+                                )
+                            }
+                        }
+                    }
+                    .setNeutralButton("Download File") { _, _ ->
+                        startDownload(rawStr, null, null, "application/x-xpinstall")
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            return true
+        }
+
         if (mainFrame && isBlockedDestination(rawStr)) {
             checkBlockedAndRender(tab, rawStr)
             return true
@@ -1495,29 +1740,31 @@ open class MainActivity : AppCompatActivity() {
     private fun loadInto(tab: Tab, url: String) {
         when {
             url == PRIVATE_HOME && isPrivate -> {
+                tab.session.stop()
+                tab.internalRoute = PRIVATE_HOME
                 tab.currentUrl = PRIVATE_HOME
-                loadHtml(tab, BlockedPageHtml.privateLandingHtml(), PRIVATE_HOME)
-                if (tab === current()) setUrlBarText("")
+                tab.title = "Private Tab"
+                tab.titleView.text = "[P] Private Tab"
+                if (tab === current()) {
+                    setUrlBarText("")
+                    syncHomeOverlayVisibility()
+                }
             }
             url == Store.DEFAULT_HOMEPAGE -> {
+                tab.session.stop()
+                tab.internalRoute = Store.DEFAULT_HOMEPAGE
                 tab.currentUrl = Store.DEFAULT_HOMEPAGE
-                val stats = privacyStats.snapshot()
-                val extCount = PipraExtensionManager.installed.value.count { it.enabled }
-                val html = BlockedPageHtml.pipraHomeHtml(
-                    activeEngine = store.searchEngine,
-                    availableEngines = store.availableSearchEngines(),
-                    bookmarks = if (isPrivate) emptyList() else store.bookmarks(),
-                    isDark = isDarkUi(),
-                    privacyTotalBlocked = stats.totalBlocked,
-                    httpsUpgrades = stats.httpsUpgrades,
-                    activeExtensionCount = extCount
-                )
-                loadHtml(tab, html, Store.DEFAULT_HOMEPAGE)
-                if (tab === current()) setUrlBarText("")
+                tab.title = "New Tab"
+                tab.titleView.text = if (isPrivate) "[P] New Tab" else "New Tab"
+                if (tab === current()) {
+                    setUrlBarText("")
+                    syncHomeOverlayVisibility()
+                }
             }
             else -> {
                 if (!checkBlockedAndRender(tab, url)) {
                     tab.internalRoute = null
+                    if (tab === current()) syncHomeOverlayVisibility()
                     tab.session.loadUri(url)
                 }
             }
@@ -1541,6 +1788,7 @@ open class MainActivity : AppCompatActivity() {
         updateTabCounterText()
         setUrlBarText(displayUrl(tab.currentUrl ?: ""))
         updateNavButtons()
+        syncHomeOverlayVisibility()
         if (findBar.visibility == View.VISIBLE) closeFind()
     }
 
@@ -1594,7 +1842,12 @@ open class MainActivity : AppCompatActivity() {
             onNewTab = { createTab(homeUrl) },
             onNewPrivateWindow = { openPrivateWindow() },
             onReopenClosed = { reopenClosedTab() },
-            onCloseOthers = { closeOtherTabs() }
+            onCloseOthers = { closeOtherTabs() },
+            onSwitchToNormal = {
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            }
         )
     }
 
@@ -1899,7 +2152,7 @@ open class MainActivity : AppCompatActivity() {
             item("Settings") { openSettingsSection(null) }
         }
         item("Donate to Developer") { createTab(DONATE_URL) }
-        item("About Pipra v4.0") { openSettingsSection("ABOUT") }
+        item("About Pipra v5.0") { openSettingsSection("ABOUT") }
 
         sheet.setContentView(scroll)
         sheet.show()

@@ -54,7 +54,9 @@ data class SettingsUiState(
     val appLock: AppLockConfig = AppLockConfig(),
     val installedExtensions: List<InstalledExtensionInfo> = emptyList(),
     val extensionBusy: Boolean = false,
+    val extensionProgress: String? = null,
     val extensionStatus: String? = null,
+    val pendingExtensionPrompt: PendingInstallPrompt? = null,
     val downloads: List<DownloadRecord> = emptyList(),
     val feedbackMessage: String? = null
 )
@@ -77,6 +79,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             PipraExtensionManager.installed.collect { exts ->
                 _state.update { it.copy(installedExtensions = exts) }
+            }
+        }
+        viewModelScope.launch {
+            PipraExtensionManager.installProgress.collect { progressText ->
+                _state.update { it.copy(extensionProgress = progressText) }
+            }
+        }
+        viewModelScope.launch {
+            PipraExtensionManager.pendingInstallPrompt.collect { prompt ->
+                _state.update { it.copy(pendingExtensionPrompt = prompt) }
             }
         }
         refresh()
@@ -552,9 +564,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun installExtensionFromUrl(url: String) {
         if (_state.value.extensionBusy) return
-        _state.update { it.copy(extensionBusy = true, extensionStatus = "Installing extension…") }
-        val runtime = PipraGeckoRuntime.getOrCreate(getApplication(), store)
-        PipraExtensionManager.installFromUrl(url, runtime) { res ->
+        _state.update { it.copy(extensionBusy = true, extensionStatus = "Downloading add-on…") }
+        val runtime = PipraExtensionManager.ensureRuntime(getApplication(), store)
+        PipraExtensionManager.installFromUrl(getApplication(), url, store, runtime) { res ->
             res.fold(
                 onSuccess = { info ->
                     _state.update {
@@ -581,7 +593,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun installExtensionFromUri(uri: android.net.Uri) {
         if (_state.value.extensionBusy) return
         _state.update { it.copy(extensionBusy = true, extensionStatus = "Installing local .xpi package…") }
-        val runtime = PipraGeckoRuntime.getOrCreate(getApplication(), store)
+        val runtime = PipraExtensionManager.ensureRuntime(getApplication(), store)
         PipraExtensionManager.installFromContentUri(getApplication(), uri, runtime) { res ->
             res.fold(
                 onSuccess = { info ->
@@ -604,6 +616,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 }
             )
         }
+    }
+
+    fun respondExtensionPrompt(granted: Boolean, allowPrivate: Boolean) {
+        PipraExtensionManager.respondToInstallPrompt(granted, allowPrivate)
     }
 
     fun toggleExtensionEnabled(id: String, enabled: Boolean) {

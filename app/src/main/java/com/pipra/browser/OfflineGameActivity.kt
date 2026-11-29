@@ -27,12 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
+import com.pipra.browser.ui.theme.PipraIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -79,8 +76,6 @@ import java.util.Locale
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.abs
@@ -275,7 +270,7 @@ private fun PipraAntDashScreen(
                     modifier = Modifier.testTag("game_sound_button")
                 ) {
                     Icon(
-                        imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                        imageVector = if (soundEnabled) PipraIcons.VolumeUp else PipraIcons.VolumeOff,
                         contentDescription = if (soundEnabled) "Mute SFX" else "Unmute SFX",
                         tint = if (soundEnabled) PipraColors.ElectricBlueLight else PipraColors.SilverMuted
                     )
@@ -290,7 +285,7 @@ private fun PipraAntDashScreen(
                     modifier = Modifier.testTag("game_pause_button")
                 ) {
                     Icon(
-                        imageVector = if (engine.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        imageVector = if (engine.isPaused) Icons.Default.PlayArrow else PipraIcons.Pause,
                         contentDescription = if (engine.isPaused) "Resume" else "Pause",
                         tint = PipraColors.SilverPrimary
                     )
@@ -353,7 +348,7 @@ private fun PipraAntDashScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Shield,
+                            imageVector = PipraIcons.Shield,
                             contentDescription = "Leaf Shield Status",
                             tint = if (engine.hasShield) PipraColors.Success else PipraColors.SilverMuted,
                             modifier = Modifier.size(14.dp)
@@ -525,7 +520,7 @@ private fun PipraAntDashScreen(
                         .testTag("game_dive_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ArrowDownward,
+                        imageVector = PipraIcons.ArrowDownward,
                         contentDescription = "Fast Dive",
                         tint = PipraColors.SilverPrimary,
                         modifier = Modifier.size(18.dp)
@@ -546,7 +541,7 @@ private fun PipraAntDashScreen(
                         .testTag("game_jump_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ArrowUpward,
+                        imageVector = PipraIcons.ArrowUpward,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )

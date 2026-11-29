@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,16 +21,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
+import com.pipra.browser.ui.theme.PipraIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -65,28 +58,21 @@ import com.pipra.browser.ui.theme.PipraColors
 import java.text.DateFormat
 import java.util.Date
 
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VerifiedUser
-
 enum class SettingsSection(val title: String, val icon: ImageVector, val keywords: String = "") {
-    APPEARANCE("Appearance", Icons.Default.Palette, "theme dark light bottom address bar reader toolbar"),
-    EXTENSIONS("Extensions (.xpi)", Icons.Default.Extension, "addons firefox ublock xpi"),
-    AD_BLOCKER("Ad Blocker", Icons.Default.Shield, "filters ads trackers block"),
-    PRIVACY_STATS("Privacy Shield Stats", Icons.Default.BarChart, "stats blocked trackers cookies https"),
-    WEBSITE_BLOCKING("Website Blocking", Icons.Default.Block, "lock block timer days"),
-    FOCUS_SCHEDULE("Focus & Pomodoro", Icons.Default.Schedule, "pomodoro schedule focus timer"),
+    APPEARANCE("Appearance", PipraIcons.Palette, "theme dark light bottom address bar reader toolbar"),
+    EXTENSIONS("Extensions (.xpi)", PipraIcons.Extension, "addons firefox ublock xpi"),
+    AD_BLOCKER("Ad Blocker", PipraIcons.Shield, "filters ads trackers block"),
+    PRIVACY_STATS("Privacy Shield Stats", PipraIcons.BarChart, "stats blocked trackers cookies https"),
+    WEBSITE_BLOCKING("Website Blocking", PipraIcons.Block, "lock block timer days"),
+    FOCUS_SCHEDULE("Focus & Pomodoro", PipraIcons.Schedule, "pomodoro schedule focus timer"),
     ADULT_PROTECTION("Adult Protection", Icons.Default.Lock, "nsfw filter"),
-    SITE_PERMISSIONS("Site Permissions", Icons.Default.Tune, "camera microphone location notifications"),
-    APP_LOCK("App Lock (PIN)", Icons.Default.VerifiedUser, "pin biometric lock security"),
-    PRIVACY("Privacy", Icons.Default.PrivacyTip, "https cookies popups tracking"),
-    SECURITY("Security", Icons.Default.Security, "javascript tls safebrowsing"),
-    DOWNLOADS("Downloads", Icons.Default.Download, "files downloads offline"),
+    SITE_PERMISSIONS("Site Permissions", PipraIcons.Tune, "camera microphone location notifications"),
+    APP_LOCK("App Lock (PIN)", PipraIcons.VerifiedUser, "pin biometric lock security"),
+    PRIVACY("Privacy", PipraIcons.PrivacyTip, "https cookies popups tracking"),
+    SECURITY("Security", PipraIcons.Security, "javascript tls safebrowsing"),
+    DOWNLOADS("Downloads", PipraIcons.Download, "files downloads offline"),
     SEARCH_ENGINE("Search Engine", Icons.Default.Search, "google duckduckgo custom"),
-    DATA_MANAGEMENT("Data Management", Icons.Default.DeleteSweep, "clear history cookies cache"),
+    DATA_MANAGEMENT("Data Management", PipraIcons.DeleteSweep, "clear history cookies cache"),
     ABOUT("About Pipra", Icons.Default.Info, "version privacy policy terms developer")
 }
 
@@ -166,7 +152,7 @@ fun SettingsHubScreen(
                         if (state.searchEngine == Store.CUSTOM_SEARCH_ENGINE) "Custom (${state.customSearchUrl.take(32)})"
                         else state.searchEngine
                     SettingsSection.DATA_MANAGEMENT -> "Clear history, cookies, site data, cache"
-                    SettingsSection.ABOUT -> "Pipra 4.0 · Privacy Policy, Terms & Attribution"
+                    SettingsSection.ABOUT -> "Pipra 5.0 · Privacy Policy, Terms & Attribution"
                 }
 
                 Card(
@@ -218,7 +204,6 @@ fun SettingsHubScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
     var homepageInput by remember(state.homepage) { mutableStateOf(state.homepage) }

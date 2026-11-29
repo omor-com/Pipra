@@ -48,17 +48,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.InstallMobile
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
+import com.pipra.browser.ui.theme.PipraIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -279,7 +271,7 @@ private fun LocalFileViewerRoot(
                     if (metadata.kind == LocalFileKind.HTML) {
                         IconButton(onClick = { htmlSourceMode = !htmlSourceMode }) {
                             Icon(
-                                imageVector = if (htmlSourceMode) Icons.Default.Public else Icons.Default.Code,
+                                imageVector = if (htmlSourceMode) PipraIcons.Public else PipraIcons.Code,
                                 contentDescription = if (htmlSourceMode) "Webpage View" else "Source Code View",
                                 tint = PipraColors.ElectricBlueLight
                             )
@@ -289,7 +281,7 @@ private fun LocalFileViewerRoot(
                         Icon(Icons.Default.Share, contentDescription = "Share", tint = PipraColors.SilverPrimary)
                     }
                     IconButton(onClick = onOpenExternal) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another app", tint = PipraColors.SilverPrimary)
+                        Icon(PipraIcons.OpenInNew, contentDescription = "Open in another app", tint = PipraColors.SilverPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PipraColors.Charcoal)
@@ -393,7 +385,7 @@ private fun HtmlViewerPane(
                     onClick = onPickWebsiteFolder,
                     border = BorderStroke(1.dp, PipraColors.SilverBorder)
                 ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(PipraIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (linkedTreeUri != null) "Folder Linked" else "Link Folder", maxLines = 1)
                 }
@@ -638,7 +630,7 @@ private fun CodeOrTextViewerPane(metadata: LocalFileMetadata, prettyPrintJson: B
                 },
                 border = BorderStroke(1.dp, PipraColors.SilverBorder)
             ) {
-                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(PipraIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Copy")
             }
@@ -737,11 +729,11 @@ private fun PdfViewerPane(metadata: LocalFileMetadata, onOpenExternal: () -> Uni
             Text("$pageCount page(s)", color = PipraColors.SilverMuted, style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { zoomFactor = (zoomFactor - 0.25f).coerceAtLeast(1f) }) {
-                    Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out", tint = PipraColors.SilverPrimary)
+                    Icon(PipraIcons.ZoomOut, contentDescription = "Zoom out", tint = PipraColors.SilverPrimary)
                 }
                 Text("${(zoomFactor * 100).toInt()}%", color = PipraColors.SilverPrimary, style = MaterialTheme.typography.bodySmall)
                 IconButton(onClick = { zoomFactor = (zoomFactor + 0.25f).coerceAtMost(2.5f) }) {
-                    Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in", tint = PipraColors.SilverPrimary)
+                    Icon(PipraIcons.ZoomIn, contentDescription = "Zoom in", tint = PipraColors.SilverPrimary)
                 }
             }
         }
@@ -956,7 +948,7 @@ private fun ZipViewerPane(
                         enabled = !extracting && !loading,
                         colors = ButtonDefaults.buttonColors(containerColor = PipraColors.ElectricBlue)
                     ) {
-                        Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(PipraIcons.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(if (extracting) "Extracting safely…" else "Extract Safely to Downloads")
                     }
@@ -974,7 +966,7 @@ private fun ZipViewerPane(
                                 onClick = { onOpenExtractedHtml(htmlFile, res.outputDir) },
                                 colors = ButtonDefaults.buttonColors(containerColor = PipraColors.Success)
                             ) {
-                                Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(PipraIcons.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Open ${htmlFile.name} in Webpage View")
                             }
@@ -1140,7 +1132,7 @@ private fun ApkViewerPane(metadata: LocalFileMetadata, onOpenExternal: () -> Uni
                                 onClick = onOpenExternal,
                                 colors = ButtonDefaults.buttonColors(containerColor = PipraColors.ElectricBlue)
                             ) {
-                                Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(PipraIcons.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Open with Android Installer / Files")
                             }
@@ -1192,7 +1184,7 @@ private fun UnsupportedFilePane(metadata: LocalFileMetadata, onOpenExternal: () 
         Text("MIME type: ${metadata.mimeType}", style = MaterialTheme.typography.bodySmall, color = PipraColors.SilverMuted)
         Spacer(Modifier.height(16.dp))
         Button(onClick = onOpenExternal, colors = ButtonDefaults.buttonColors(containerColor = PipraColors.ElectricBlue)) {
-            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(PipraIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Open with Another App")
         }
