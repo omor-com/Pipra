@@ -201,6 +201,7 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
                             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         }
                         context.startActivity(intent)
+                        (context as? android.app.Activity)?.finish()
                     },
                     border = BorderStroke(1.dp, PipraColors.SilverBorder),
                     modifier = Modifier.fillMaxWidth().testTag("extension_browse_amo_btn")
@@ -210,8 +211,19 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
                     Text("Browse Mozilla Add-ons Store (AMO)", color = PipraColors.ElectricBlueLight)
                 }
                 (state.extensionProgress ?: state.extensionStatus)?.let { msg ->
+                    val isErr = state.extensionProgress == null &&
+                        (msg.contains("fail", ignoreCase = true) ||
+                            msg.contains("error", ignoreCase = true) ||
+                            msg.contains("cancel", ignoreCase = true) ||
+                            msg.contains("invalid", ignoreCase = true) ||
+                            msg.contains("rejected", ignoreCase = true) ||
+                            msg.contains("not ", ignoreCase = true))
                     Spacer(Modifier.height(8.dp))
-                    Text(msg, style = MaterialTheme.typography.bodySmall, color = PipraColors.ElectricBlueLight)
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isErr) PipraColors.Danger else PipraColors.ElectricBlueLight
+                    )
                 }
             }
         }
@@ -270,6 +282,24 @@ fun ExtensionsSettingsScreen(state: SettingsUiState, vm: SettingsViewModel) {
                                 colors = CheckboxDefaults.colors(checkedColor = PipraColors.ElectricBlue)
                             )
                             Text("Allow in Private mode", style = MaterialTheme.typography.bodySmall, color = PipraColors.SilverPrimary, modifier = Modifier.weight(1f))
+                            if (ext.enabled && ext.canLaunch) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val launchedInPlace = PipraExtensionManager.openExtensionActionOrOptions(ext.id)
+                                        val intent = Intent(context, MainActivity::class.java).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                        }
+                                        context.startActivity(intent)
+                                        if (launchedInPlace) {
+                                            (context as? android.app.Activity)?.finish()
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, PipraColors.SilverBorder)
+                                ) {
+                                    Text("Open", color = PipraColors.ElectricBlueLight)
+                                }
+                                Spacer(Modifier.width(4.dp))
+                            }
                             IconButton(onClick = { vm.updateExtension(ext.id) }) {
                                 Icon(Icons.Default.Refresh, contentDescription = "Update ${ext.name}", tint = PipraColors.SilverPrimary)
                             }

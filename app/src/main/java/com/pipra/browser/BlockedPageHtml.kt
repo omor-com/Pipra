@@ -183,23 +183,17 @@ object BlockedPageHtml {
     ): String {
         val safeUrl = Codec.htmlEncode(failedUrl)
         val safeDesc = Codec.htmlEncode(errorDescription.ifBlank { "Unable to reach the server" })
-        val bg = if (isDark) "#0B0C0E" else "#F4F6F9"
-        val card = if (isDark) "#14161A" else "#FFFFFF"
-        val border = if (isDark) "#2E333D" else "#D8DFE8"
-        val text = if (isDark) "#E6E8EC" else "#111827"
-        val heading = if (isDark) "#FFFFFF" else "#0F172A"
-        val muted = if (isDark) "#9CA3AF" else "#4B5563"
-        val accent = if (isDark) "#3B82F6" else "#2563EB"
-        val accentText = if (isDark) "#60A5FA" else "#1D4ED8"
-        val secBg = if (isDark) "#22262E" else "#EEF2F6"
+        val bg = if (isDark) "#0B0C0E" else "#FFFFFF"
+        val panel = if (isDark) "#14161A" else "#F4F6F9"
+        val border = if (isDark) "#2E333D" else "#DADCE0"
+        val text = if (isDark) "#E6E8EC" else "#202124"
+        val muted = if (isDark) "#9CA3AF" else "#5F6368"
+        val accent = if (isDark) "#60A5FA" else "#1A73E8"
+        val antInk = if (isDark) "#E2E8F0" else "#535353"
 
-        val badge = if (isOffline) "NO INTERNET CONNECTION" else "PAGE LOAD ERROR"
-        val title = if (isOffline) "You're Offline" else "Unable to Connect"
-        val hint = if (isOffline) {
-            "Check your Wi-Fi or mobile data connection, open saved offline bookmarks, or play Pipra Ant Dash while you wait."
-        } else {
-            "The server may be temporarily unreachable or the address could not be resolved ($safeDesc)."
-        }
+        val statusLabel = if (isOffline) "You're Offline" else "Unable to Connect"
+        val headline = if (isOffline) "Tap the ant to play" else "This site can’t be reached"
+        val errCode = if (isOffline) "ERR_INTERNET_DISCONNECTED" else safeDesc.uppercase()
 
         return """
             <!DOCTYPE html>
@@ -207,49 +201,89 @@ object BlockedPageHtml {
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width,initial-scale=1">
-              <title>$title · Pipra</title>
+              <title>$statusLabel · Pipra</title>
               <style>
+                * { box-sizing: border-box; }
                 body {
-                  margin: 0; padding: 28px 20px;
+                  margin: 0; padding: 36px 24px 48px;
                   background: $bg; color: $text;
                   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                   line-height: 1.55;
                 }
-                .card {
-                  max-width: 520px; margin: 28px auto;
-                  background: $card; border: 1px solid $border;
-                  border-radius: 18px; padding: 24px;
-                  box-shadow: 0 8px 24px rgba(15,23,42,${if (isDark) "0.35" else "0.06"});
+                .wrap { max-width: 480px; margin: 28px auto 0; }
+                .ant-link {
+                  display: inline-block; text-decoration: none;
+                  padding: 4px 0 8px;
                 }
-                .pill {
-                  display: inline-block; padding: 5px 11px;
-                  border-radius: 999px; font-size: 11px; font-weight: 700;
-                  letter-spacing: 0.06em; text-transform: uppercase;
-                  background: rgba(37,99,235,0.12); color: $accentText;
-                  border: 1px solid rgba(37,99,235,0.32);
+                .eyebrow {
+                  font-size: 12px; font-weight: 700; letter-spacing: 0.05em;
+                  text-transform: uppercase; color: $accent; margin-top: 8px;
                 }
-                h1 { font-size: 22px; margin: 14px 0 6px; color: $heading; }
-                .url { font-family: monospace; font-size: 13px; color: $muted; word-break: break-all; }
-                p { font-size: 14px; color: $muted; margin-top: 14px; }
-                .actions { margin-top: 22px; display: flex; gap: 10px; flex-wrap: wrap; }
+                h1 {
+                  font-size: 24px; font-weight: 500; margin: 6px 0 14px;
+                  color: $text; letter-spacing: -0.01em;
+                }
+                .try-title { font-size: 14px; color: $muted; margin: 0 0 6px; }
+                ul {
+                  margin: 0 0 18px; padding-left: 22px;
+                  color: $muted; font-size: 14px;
+                }
+                li { margin: 4px 0; }
+                .err-code {
+                  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                  font-size: 12px; color: $muted; margin-bottom: 10px;
+                }
+                .url-host {
+                  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                  font-size: 12px; color: $muted; word-break: break-all;
+                  margin-bottom: 18px;
+                }
+                .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
                 button {
-                  border: 0; border-radius: 10px; padding: 11px 16px;
+                  border: 0; border-radius: 999px; padding: 10px 18px;
                   font-size: 14px; font-weight: 600; cursor: pointer;
                 }
                 .primary { background: $accent; color: #FFFFFF; }
-                .secondary { background: $secBg; color: $text; border: 1px solid $border; }
+                .secondary {
+                  background: $panel; color: $text; border: 1px solid $border;
+                }
+                .info-box {
+                  margin-top: 22px; padding: 14px 16px; border-radius: 12px;
+                  border: 1px solid $border; background: $panel;
+                  font-size: 13px; color: $muted;
+                }
               </style>
             </head>
             <body>
-              <div class="card">
-                <span class="pill">$badge</span>
-                <h1>$title</h1>
-                <div class="url">$safeUrl</div>
-                <p>$hint</p>
+              <div class="wrap">
+                <a class="ant-link" href="pipra://game" aria-label="Tap the ant to play">
+                  <svg width="76" height="62" viewBox="0 0 76 62" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="14" y="24" width="16" height="12" rx="5" fill="$antInk"/>
+                    <rect x="30" y="27" width="10" height="8" rx="4" fill="$antInk"/>
+                    <rect x="39" y="19" width="13" height="12" rx="6" fill="$antInk"/>
+                    <rect x="46" y="22" width="3" height="3" fill="$accent"/>
+                    <path d="M48 20L56 11" stroke="$antInk" stroke-width="2.4" stroke-linecap="round"/>
+                    <path d="M19 34L14 52M27 34L25 52M35 34L38 52M42 33L47 50" stroke="$antInk" stroke-width="2.6" stroke-linecap="round"/>
+                    <line x1="2" y1="53" x2="72" y2="53" stroke="$muted" stroke-width="2" stroke-dasharray="6 4"/>
+                  </svg>
+                </a>
+                <div class="eyebrow">$statusLabel</div>
+                <h1>$headline</h1>
+                <p class="try-title">Try:</p>
+                <ul>
+                  <li>Turning off airplane mode</li>
+                  <li>Turning on mobile data or Wi-Fi</li>
+                  <li>Checking the signal in your area</li>
+                </ul>
+                <div class="err-code">$errCode</div>
+                <div class="url-host">$safeUrl</div>
                 <div class="actions">
                   <button class="primary" onclick="location.href='pipra://retry'">Retry</button>
-                  <button class="secondary" onclick="location.href='pipra://home'">Pipra Home</button>
                   <button class="secondary" onclick="location.href='pipra://game'">Play Ant Dash</button>
+                  <button class="secondary" onclick="location.href='pipra://home'">Pipra Home</button>
+                </div>
+                <div class="info-box">
+                  Pipra keeps saved offline bookmarks readable without an active network connection.
                 </div>
               </div>
             </body>

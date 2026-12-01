@@ -84,6 +84,32 @@ class PipraV5JvmTest {
         assertTrue(PipraExtensionManager.isValidXpiMagicBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04)))
         assertFalse(PipraExtensionManager.isValidXpiMagicBytes("<!DOCTYPE html>".toByteArray()))
         assertFalse(PipraExtensionManager.isValidXpiMagicBytes(byteArrayOf(0x50)))
+
+        assertEquals(
+            "https://addons.cdn.mozilla.net/user-media/addons/607454/ublock_origin-1.60.0.xpi",
+            PipraExtensionManager.normalizeExtensionInputUrl(
+                "https://addons.cdn.mozilla.net/user-media/addons/607454/ublock_origin-1.60.0.xpi"
+            )
+        )
+        assertTrue(PipraExtensionManager.isXpiContentDisposition("attachment; filename=\"darkreader-4.9.92.xpi\""))
+        assertFalse(PipraExtensionManager.isXpiContentDisposition("attachment; filename=\"document.pdf\""))
+        assertFalse(PipraExtensionManager.openExtensionActionOrOptions("missing@id"))
+    }
+
+    @Test
+    fun `chrome inspired offline page renders tap the ant and retry controls`() {
+        val html = BlockedPageHtml.networkErrorHtml(
+            failedUrl = "https://example.org",
+            errorDescription = "ERR_INTERNET_DISCONNECTED",
+            isOffline = true,
+            isDark = false
+        )
+        assertTrue(html.contains("You're Offline"))
+        assertTrue(html.contains("Tap the ant to play"))
+        assertTrue(html.contains("ERR_INTERNET_DISCONNECTED"))
+        assertTrue(html.contains("pipra://game"))
+        assertTrue(html.contains("pipra://retry"))
+        assertTrue(html.contains("Play Ant Dash"))
     }
 }
 
@@ -235,5 +261,36 @@ class PipraV5ExtensionsUiRobolectricTest {
 
         composeRule.onNodeWithTag("extensions_list").performScrollToNode(hasTestTag("catalog_ext_uBlock0@raymondhill.net"))
         composeRule.onNodeWithText("uBlock Origin").assertIsDisplayed()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PipraV5OfflineGameUiRobolectricTest {
+
+    @get:Rule(order = 0)
+    val cleanPrefsRule = object : ExternalResource() {
+        private fun wipe() {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("pipra", Context.MODE_PRIVATE).edit().clear().commit()
+        }
+
+        override fun before() = wipe()
+        override fun after() = wipe()
+    }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<OfflineGameActivity>()
+
+    @Test
+    fun `offline game displays chrome inspired tap to play screen without blocking modal`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Pipra Ant").assertIsDisplayed()
+        composeRule.onNodeWithText("Tap the ant to play").assertIsDisplayed()
+        composeRule.onNodeWithTag("game_score_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("game_canvas").assertIsDisplayed()
+        composeRule.onNodeWithTag("game_jump_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("game_dive_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("game_skin_button").assertIsDisplayed()
     }
 }

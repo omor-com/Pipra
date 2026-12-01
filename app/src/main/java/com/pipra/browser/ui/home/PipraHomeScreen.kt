@@ -203,7 +203,9 @@ fun PipraHomeScreen(
                                 text = if (state.isPrivate) "Private Browsing" else "Pipra",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = titleCol
+                                color = titleCol,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Spacer(Modifier.width(8.dp))
                             Surface(
@@ -216,6 +218,8 @@ fun PipraHomeScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = accentCol,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -227,7 +231,9 @@ fun PipraHomeScreen(
                                 "Fast GeckoView engine · Shields & Extensions"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = mutedCol
+                            color = mutedCol,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -255,7 +261,9 @@ fun PipraHomeScreen(
                                 text = if (state.isPrivate) "Exit" else "Private",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = titleCol
+                                color = titleCol,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -732,7 +740,8 @@ fun PipraHomeScreen(
                                                 text = if (ext.badgeText.isNotBlank()) "${ext.name} (${ext.badgeText})" else ext.name,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = titleCol,
-                                                maxLines = 1
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     }

@@ -281,6 +281,16 @@ open class MainActivity : AppCompatActivity() {
                     }
                 }
             },
+            onOpenExtensionTab = { url ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        createTab(url)
+                    }
+                }
+            },
+            onCreateExtensionTabSession = { active, url ->
+                createTab(url, openSession = false, selectTab = active).session
+            },
             context = this
         )
 
@@ -390,7 +400,7 @@ open class MainActivity : AppCompatActivity() {
                         onOpenDownloads = { openDownloads() },
                         onOpenExtensions = { openSettingsSection("EXTENSIONS") },
                         onTriggerExtension = { id ->
-                            if (!PipraExtensionManager.triggerAction(id)) {
+                            if (!PipraExtensionManager.openExtensionActionOrOptions(id)) {
                                 openSettingsSection("EXTENSIONS")
                             }
                         },
@@ -492,6 +502,25 @@ open class MainActivity : AppCompatActivity() {
         super.onResume()
         if (::geckoRuntime.isInitialized) {
             PipraExtensionManager.refreshInstalled(geckoRuntime)
+            PipraExtensionManager.consumePendingPromptIfAny { ext, prompt, cb ->
+                BrowserV4Dialogs.showExtensionInstallConsentDialog(
+                    activity = this,
+                    themedCtx = themedContext(),
+                    extension = ext,
+                    permissions = prompt.permissions,
+                    origins = prompt.origins,
+                    onDecision = cb
+                )
+            }
+            PipraExtensionManager.pendingPopup.value?.let { pending ->
+                PipraExtensionManager.clearPendingPopup()
+                BrowserV4Dialogs.showExtensionPopupDialog(
+                    activity = this,
+                    themedCtx = themedContext(),
+                    extension = pending.extension,
+                    popupSession = pending.session
+                )
+            }
         }
         if (::store.isInitialized) {
             refreshHomeState()
@@ -786,12 +815,25 @@ open class MainActivity : AppCompatActivity() {
         val inactiveBg = getColor(if (dark) R.color.pipra_dark_tab_inactive else R.color.pipra_light_tab_inactive)
         val activeText = getColor(if (dark) R.color.pipra_dark_text else R.color.pipra_light_text)
         val inactiveText = getColor(if (dark) R.color.pipra_dark_text_dim else R.color.pipra_light_text_dim)
+        val borderColor = getColor(if (dark) R.color.pipra_dark_border else R.color.pipra_light_border)
+        val accentColor = getColor(if (dark) R.color.pipra_dark_accent else R.color.pipra_light_accent)
 
         for (i in tabs.indices) {
+            val tab = tabs[i]
             val active = i == currentIndex
-            tabs[i].chip.setBackgroundColor(if (active) activeBg else inactiveBg)
-            tabs[i].titleView.setTextColor(if (active) activeText else inactiveText)
-            tabs[i].closeView.setTextColor(inactiveText)
+            val strokeCol = when {
+                active -> accentColor
+                tab.groupColorHex != 0 -> tab.groupColorHex
+                else -> borderColor
+            }
+            tab.chip.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(if (active) activeBg else inactiveBg)
+                setStroke(if (active || tab.groupColorHex != 0) dp(1) else 0, strokeCol)
+            }
+            tab.titleView.setTextColor(if (active) activeText else inactiveText)
+            tab.closeView.setTextColor(if (active) activeText else inactiveText)
         }
     }
 
@@ -953,7 +995,8 @@ open class MainActivity : AppCompatActivity() {
     private fun createTab(
         url: String?,
         desktopOverride: Boolean? = null,
-        openSession: Boolean = true
+        openSession: Boolean = true,
+        selectTab: Boolean = true
     ): Tab {
         val desktop = desktopOverride ?: store.desktopByDefault
         val settings = PipraGeckoRuntime.buildSessionSettings(
@@ -980,13 +1023,16 @@ open class MainActivity : AppCompatActivity() {
 
         tabs.add(tab)
         tabBar.addView(tab.chip)
-        if (openSession) {
+        if (openSession && selectTab) {
             switchTo(tabs.size - 1)
-        } else {
+        } else if (selectTab) {
             webContainer.post {
                 val idx = tabs.indexOf(tab)
                 if (idx >= 0) switchTo(idx)
             }
+        } else {
+            refreshTabChipsAppearance()
+            updateTabCounterText()
         }
 
         if (url != null) navigate(tab, url)
@@ -1189,7 +1235,8 @@ open class MainActivity : AppCompatActivity() {
                 val mime = response.headers["content-type"] ?: response.headers["Content-Type"]
                 val uriStr = response.uri
                 runOnUiThread {
-                    val isXpi = uriStr.substringBefore('?').endsWith(".xpi", ignoreCase = true) ||
+                    val isXpi = PipraExtensionManager.isAmoDownloadUrl(uriStr) ||
+                        PipraExtensionManager.isXpiContentDisposition(disp) ||
                         mime?.contains("x-xpinstall", ignoreCase = true) == true
                     if (isXpi && uriStr.startsWith("https://")) {
                         AlertDialog.Builder(themedContext())
@@ -2080,21 +2127,37 @@ open class MainActivity : AppCompatActivity() {
             item("Privacy Shield Stats ($totalBlocked blocked total)") { openSettingsSection("PRIVACY_STATS") }
         }
 
-        val activeExtActions = PipraExtensionManager.installed.value.filter { it.enabled && it.hasBrowserAction }
-        if (activeExtActions.isNotEmpty()) {
+        val activeExtensions = PipraExtensionManager.installed.value.filter { it.enabled }
+        if (activeExtensions.isNotEmpty()) {
+            val pillCardBg = getColor(if (dark) R.color.pipra_dark_tab_inactive else R.color.pipra_light_tab_inactive)
             val extStrip = HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
-                setPadding(dp(16), dp(6), dp(16), dp(6))
+                setPadding(dp(16), dp(8), dp(16), dp(8))
             }
             val extRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            activeExtActions.forEach { ext ->
+            activeExtensions.forEach { ext ->
                 val badge = if (ext.badgeText.isNotBlank()) " (${ext.badgeText})" else ""
-                extRow.addView(android.widget.Button(themedContext()).apply {
+                extRow.addView(TextView(this).apply {
                     text = "${ext.name}$badge"
-                    minHeight = dp(48)
+                    textSize = 13f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(accentColor)
+                    gravity = Gravity.CENTER
+                    minHeight = dp(40)
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(999).toFloat()
+                        setColor(pillCardBg)
+                        setStroke(dp(1), accentColor)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(8) }
                     setOnClickListener {
                         sheet.dismiss()
-                        if (!PipraExtensionManager.triggerAction(ext.id)) {
+                        if (!PipraExtensionManager.openExtensionActionOrOptions(ext.id)) {
                             openSettingsSection("EXTENSIONS")
                         }
                     }

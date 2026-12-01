@@ -2,6 +2,8 @@ package com.pipra.browser
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +42,10 @@ data class InstalledExtensionInfo(
     val actionTitle: String,
     val badgeText: String,
     val optionsUrl: String?
-)
+) {
+    val canLaunch: Boolean
+        get() = hasBrowserAction || !optionsUrl.isNullOrBlank()
+}
 
 data class PendingInstallPrompt(
     val id: String,
@@ -58,12 +63,9 @@ data class PendingExtensionPopup(
 /**
  * Bridges Mozilla GeckoView's WebExtensionController with Pipra Browser UI.
  *
- * Pipra v5 fixes:
- * - Normalizes Mozilla AMO store page URLs into direct latest.xpi download endpoints.
- * - Downloads remote .xpi archives via OkHttp with Firefox UA, redirect support, and ZIP PK validation
- *   before staging to GeckoView WebExtensionController.install(file://...).
- * - Emits install progress and permission consent requests via StateFlow so whichever Activity is
- *   in the foreground (SettingsActivity OR MainActivity) displays the consent & popup UI reliably.
+ * All WebExtensionController / GeckoResult calls are dispatched onto the Android Main Looper so
+ * install prompts, background downloads, and extension tab/action delegates work reliably across
+ * both MainActivity and SettingsActivity.
  */
 object PipraExtensionManager {
 
@@ -129,12 +131,13 @@ object PipraExtensionManager {
     )
 
     private val xpiHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
 
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val downloadExecutor = Executors.newSingleThreadExecutor()
 
     private val _installed = MutableStateFlow<List<InstalledExtensionInfo>>(emptyList())
@@ -156,10 +159,19 @@ object PipraExtensionManager {
     private var activePromptResult: GeckoResult<WebExtension.PermissionPromptResponse>? = null
 
     @Volatile
+    private var pendingPromptExtension: WebExtension? = null
+
+    @Volatile
     private var promptHandler: ((WebExtension, List<String>, List<String>, (Boolean, Boolean) -> Unit) -> Unit)? = null
 
     @Volatile
     private var popupHandler: ((WebExtension, GeckoSession) -> Unit)? = null
+
+    @Volatile
+    private var tabOpener: ((String) -> Unit)? = null
+
+    @Volatile
+    private var sessionCreator: ((active: Boolean, url: String?) -> GeckoSession?)? = null
 
     @Volatile
     private var runtimeRef: GeckoRuntime? = null
@@ -167,51 +179,139 @@ object PipraExtensionManager {
     @Volatile
     private var appContext: Context? = null
 
+    private fun runOnMain(block: () -> Unit) {
+        val mainLooper = try {
+            Looper.getMainLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        val currentLooper = try {
+            Looper.myLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        if (mainLooper == null || currentLooper === mainLooper) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
     fun attachRuntime(
         runtime: GeckoRuntime,
         onInstallPrompt: ((WebExtension, List<String>, List<String>, (Boolean, Boolean) -> Unit) -> Unit)? = null,
         onPopupSession: ((WebExtension, GeckoSession) -> Unit)? = null,
+        onOpenExtensionTab: ((String) -> Unit)? = null,
+        onCreateExtensionTabSession: ((active: Boolean, url: String?) -> GeckoSession?)? = null,
         context: Context? = null
     ) {
         if (context != null) appContext = context.applicationContext
         runtimeRef = runtime
         promptHandler = onInstallPrompt
         popupHandler = onPopupSession
-        wirePromptDelegate(runtime)
-        refreshInstalled(runtime)
+        tabOpener = onOpenExtensionTab
+        sessionCreator = onCreateExtensionTabSession
+        runOnMain {
+            wireControllerDelegates(runtime)
+            refreshInstalled(runtime)
+        }
     }
 
     fun ensureRuntime(context: Context, store: Store): GeckoRuntime? {
         appContext = context.applicationContext
         runtimeRef?.let { existing ->
-            wirePromptDelegate(existing)
+            runOnMain { wireControllerDelegates(existing) }
             return existing
         }
         return try {
             val rt = PipraGeckoRuntime.getOrCreate(context.applicationContext, store)
             runtimeRef = rt
-            wirePromptDelegate(rt)
-            refreshInstalled(rt)
+            runOnMain {
+                wireControllerDelegates(rt)
+                refreshInstalled(rt)
+            }
             rt
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun wirePromptDelegate(runtime: GeckoRuntime) {
-        runtime.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+    fun consumePendingPromptIfAny(
+        onShow: (WebExtension, PendingInstallPrompt, (Boolean, Boolean) -> Unit) -> Unit
+    ): Boolean {
+        val ext = pendingPromptExtension ?: return false
+        val prompt = _pendingInstallPrompt.value ?: return false
+        if (activePromptResult == null) return false
+        val completed = AtomicBoolean(false)
+        onShow(ext, prompt) { granted, allowPrivate ->
+            if (completed.compareAndSet(false, true)) {
+                respondToInstallPrompt(granted, allowPrivate)
+            }
+        }
+        return true
+    }
+
+    private fun wireControllerDelegates(runtime: GeckoRuntime) {
+        val controller = runtime.webExtensionController
+        try {
+            controller.enableExtensionProcessSpawning()
+        } catch (_: Throwable) {}
+
+        controller.setExtensionProcessDelegate(object : WebExtensionController.ExtensionProcessDelegate {
+            override fun onDisabledProcessSpawning() {
+                runOnMain {
+                    try {
+                        controller.enableExtensionProcessSpawning()
+                    } catch (_: Throwable) {}
+                }
+            }
+        })
+
+        controller.setAddonManagerDelegate(object : WebExtensionController.AddonManagerDelegate {
+            override fun onInstalled(extension: WebExtension) {
+                extensionObjects[extension.id] = extension
+                wireExtensionDelegates(extension)
+                refreshInstalled(runtime)
+            }
+
+            override fun onEnabled(extension: WebExtension) {
+                extensionObjects[extension.id] = extension
+                wireExtensionDelegates(extension)
+                refreshInstalled(runtime)
+            }
+
+            override fun onDisabled(extension: WebExtension) {
+                extensionObjects[extension.id] = extension
+                refreshInstalled(runtime)
+            }
+
+            override fun onReady(extension: WebExtension) {
+                extensionObjects[extension.id] = extension
+                wireExtensionDelegates(extension)
+                refreshInstalled(runtime)
+            }
+
+            override fun onUninstalled(extension: WebExtension) {
+                extensionObjects.remove(extension.id)
+                actions.remove(extension.id)
+                refreshInstalled(runtime)
+            }
+        })
+
+        controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
             override fun onInstallPromptRequest(
                 extension: WebExtension,
                 permissions: Array<out String>,
                 origins: Array<out String>,
                 dataCollectionPermissions: Array<out String>
             ): GeckoResult<WebExtension.PermissionPromptResponse> {
-                // Dismiss any stale uncompleted prompt cleanly
                 activePromptResult?.let { prev ->
                     try { prev.complete(WebExtension.PermissionPromptResponse(false, false, false)) } catch (_: Exception) {}
                 }
                 val res = GeckoResult<WebExtension.PermissionPromptResponse>()
                 activePromptResult = res
+                pendingPromptExtension = extension
+
                 val permList = permissions.toList()
                 val originList = origins.toList()
                 val name = extension.metaData.name?.takeIf { it.isNotBlank() } ?: extension.id
@@ -225,12 +325,13 @@ object PipraExtensionManager {
                     origins = originList
                 )
 
-                // Notify optional direct host callback only once per result
                 promptHandler?.let { handler ->
-                    val completed = AtomicBoolean(false)
-                    handler(extension, permList, originList) { granted, allowPrivate ->
-                        if (completed.compareAndSet(false, true)) {
-                            respondToInstallPrompt(granted, allowPrivate)
+                    runOnMain {
+                        val completed = AtomicBoolean(false)
+                        handler(extension, permList, originList) { granted, allowPrivate ->
+                            if (completed.compareAndSet(false, true)) {
+                                respondToInstallPrompt(granted, allowPrivate)
+                            }
                         }
                     }
                 }
@@ -247,12 +348,15 @@ object PipraExtensionManager {
     }
 
     fun respondToInstallPrompt(granted: Boolean, allowPrivate: Boolean) {
-        val res = activePromptResult
-        activePromptResult = null
-        _pendingInstallPrompt.value = null
-        try {
-            res?.complete(WebExtension.PermissionPromptResponse(granted, allowPrivate, false))
-        } catch (_: Exception) {}
+        runOnMain {
+            val res = activePromptResult
+            activePromptResult = null
+            pendingPromptExtension = null
+            _pendingInstallPrompt.value = null
+            try {
+                res?.complete(WebExtension.PermissionPromptResponse(granted, allowPrivate, false))
+            } catch (_: Exception) {}
+        }
     }
 
     fun clearPendingPopup() {
@@ -261,24 +365,28 @@ object PipraExtensionManager {
 
     fun refreshInstalled(runtime: GeckoRuntime? = runtimeRef) {
         val rt = runtime ?: return
-        rt.webExtensionController.list().accept({ list ->
-            val resolved = list.orEmpty()
-            extensionObjects.clear()
-            resolved.forEach { ext ->
-                extensionObjects[ext.id] = ext
-                wireActionDelegate(ext)
-            }
-            publishState(resolved)
-        }, {
-            // Keep existing state on transient error
-        })
+        runOnMain {
+            try {
+                rt.webExtensionController.list().accept({ list ->
+                    val resolved = list.orEmpty()
+                    extensionObjects.clear()
+                    resolved.forEach { ext ->
+                        extensionObjects[ext.id] = ext
+                        wireExtensionDelegates(ext)
+                    }
+                    publishState(resolved)
+                }, {
+                    // Keep existing state on transient error
+                })
+            } catch (_: Throwable) {}
+        }
     }
 
     fun normalizeExtensionInputUrl(rawUrl: String): String? {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) return null
         if (trimmed.startsWith("file://", ignoreCase = true)) {
-            return if (trimmed.substringBefore('?').endsWith(".xpi", ignoreCase = true)) trimmed else null
+            return if (trimmed.substringBefore('?').substringBefore('#').endsWith(".xpi", ignoreCase = true)) trimmed else null
         }
         if (!trimmed.startsWith("https://", ignoreCase = true)) return null
         AMO_PAGE_REGEX.matchEntire(trimmed)?.let { match ->
@@ -289,7 +397,13 @@ object PipraExtensionManager {
         }
         val lower = trimmed.lowercase()
         val host = extractHttpsHost(lower) ?: return null
-        return if (lower.substringBefore('#').contains(".xpi") || host == "addons.mozilla.org") {
+        val pathPart = lower.substringBefore('?').substringBefore('#')
+        return if (
+            pathPart.endsWith(".xpi") ||
+            lower.substringBefore('#').contains(".xpi") ||
+            host == "addons.mozilla.org" ||
+            host == "addons.cdn.mozilla.net"
+        ) {
             trimmed
         } else {
             null
@@ -302,8 +416,15 @@ object PipraExtensionManager {
     fun isAmoDownloadUrl(rawUrl: String): Boolean {
         val lower = rawUrl.trim().lowercase()
         if (!lower.startsWith("https://")) return false
-        return lower.substringBefore('?').endsWith(".xpi") ||
-            (lower.contains("addons.mozilla.org/") && lower.contains("/downloads/"))
+        val pathPart = lower.substringBefore('?').substringBefore('#')
+        return pathPart.endsWith(".xpi") ||
+            (lower.contains("addons.mozilla.org/") && lower.contains("/downloads/")) ||
+            (lower.contains("addons.cdn.mozilla.net/") && pathPart.contains(".xpi"))
+    }
+
+    fun isXpiContentDisposition(contentDisposition: String?): Boolean {
+        if (contentDisposition.isNullOrBlank()) return false
+        return contentDisposition.contains(".xpi", ignoreCase = true)
     }
 
     fun isValidXpiMagicBytes(header: ByteArray): Boolean =
@@ -314,6 +435,75 @@ object PipraExtensionManager {
         val hostPort = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
         val host = hostPort.substringBefore(':').trim()
         return host.takeIf { it.isNotBlank() && it.contains('.') }
+    }
+
+    private fun describeInstallError(err: Throwable?, fallback: String): Throwable {
+        if (err is WebExtension.InstallException) {
+            val detail = when (err.code) {
+                WebExtension.InstallException.ErrorCodes.ERROR_USER_CANCELED ->
+                    "Extension installation was canceled."
+                WebExtension.InstallException.ErrorCodes.ERROR_NETWORK_FAILURE ->
+                    "Network error while verifying add-on."
+                WebExtension.InstallException.ErrorCodes.ERROR_CORRUPT_FILE ->
+                    "Corrupted or invalid .xpi package."
+                WebExtension.InstallException.ErrorCodes.ERROR_SIGNEDSTATE_REQUIRED ->
+                    "Mozilla signature required for this .xpi package."
+                WebExtension.InstallException.ErrorCodes.ERROR_INCOMPATIBLE ->
+                    "This add-on is not compatible with Android GeckoView."
+                WebExtension.InstallException.ErrorCodes.ERROR_UNSUPPORTED_ADDON_TYPE,
+                WebExtension.InstallException.ErrorCodes.ERROR_UNEXPECTED_ADDON_TYPE ->
+                    "Only standard WebExtension (.xpi) add-ons are supported."
+                WebExtension.InstallException.ErrorCodes.ERROR_BLOCKLISTED,
+                WebExtension.InstallException.ErrorCodes.ERROR_SOFT_BLOCKED ->
+                    "This add-on is currently blocklisted by Mozilla."
+                WebExtension.InstallException.ErrorCodes.ERROR_POSTPONED ->
+                    "Add-on update was postponed until restart."
+                else -> "GeckoView install failed (code ${err.code})."
+            }
+            return IllegalStateException(detail, err)
+        }
+        return err ?: IllegalStateException(fallback)
+    }
+
+    private fun performGeckoInstall(
+        rt: GeckoRuntime,
+        installUri: String,
+        stagedFile: File?,
+        onResult: (Result<InstalledExtensionInfo>) -> Unit
+    ) {
+        runOnMain {
+            try {
+                wireControllerDelegates(rt)
+                val installCall = if (installUri.startsWith("file://", ignoreCase = true)) {
+                    rt.webExtensionController.install(
+                        installUri,
+                        WebExtensionController.INSTALLATION_METHOD_FROM_FILE
+                    )
+                } else {
+                    rt.webExtensionController.install(installUri)
+                }
+                installCall.accept({ ext ->
+                    stagedFile?.delete()
+                    _installProgress.value = null
+                    if (ext == null) {
+                        onResult(Result.failure(IllegalStateException("Extension installation was canceled.")))
+                    } else {
+                        extensionObjects[ext.id] = ext
+                        wireExtensionDelegates(ext)
+                        refreshInstalled(rt)
+                        onResult(Result.success(toInfo(ext)))
+                    }
+                }, { err ->
+                    stagedFile?.delete()
+                    _installProgress.value = null
+                    onResult(Result.failure(describeInstallError(err, "GeckoView rejected the .xpi package.")))
+                })
+            } catch (t: Throwable) {
+                stagedFile?.delete()
+                _installProgress.value = null
+                onResult(Result.failure(describeInstallError(t, "Failed to start extension installer.")))
+            }
+        }
     }
 
     fun installFromUrl(
@@ -327,26 +517,14 @@ object PipraExtensionManager {
             return
         }
         val rt = runtime ?: runtimeRef ?: run {
-            onResult(Result.failure(IllegalStateException("Browser runtime is not active yet.")))
+            runOnMain { onResult(Result.failure(IllegalStateException("Browser runtime is not active yet."))) }
             return
         }
         val normalized = normalizeExtensionInputUrl(rawUrl) ?: run {
-            onResult(Result.failure(IllegalArgumentException("Enter a valid https:// addons.mozilla.org or .xpi URL.")))
+            runOnMain { onResult(Result.failure(IllegalArgumentException("Enter a valid https:// addons.mozilla.org or .xpi URL."))) }
             return
         }
-        wirePromptDelegate(rt)
-        rt.webExtensionController.install(normalized).accept({ ext ->
-            if (ext == null) {
-                onResult(Result.failure(IllegalStateException("Extension installation was canceled.")))
-            } else {
-                extensionObjects[ext.id] = ext
-                wireActionDelegate(ext)
-                refreshInstalled(rt)
-                onResult(Result.success(toInfo(ext)))
-            }
-        }, { err ->
-            onResult(Result.failure(err ?: IllegalStateException("Failed to install extension.")))
-        })
+        performGeckoInstall(rt, normalized, null, onResult)
     }
 
     fun installFromUrl(
@@ -359,36 +537,22 @@ object PipraExtensionManager {
         appContext = context.applicationContext
         val effectiveStore = store ?: Store(context.applicationContext)
         val rt = runtime ?: runtimeRef ?: ensureRuntime(context.applicationContext, effectiveStore) ?: run {
-            onResult(Result.failure(IllegalStateException("Browser engine failed to initialize.")))
+            runOnMain { onResult(Result.failure(IllegalStateException("Browser engine failed to initialize."))) }
             return
         }
-        wirePromptDelegate(rt)
 
         val normalized = normalizeExtensionInputUrl(rawUrl) ?: run {
-            onResult(Result.failure(IllegalArgumentException("Enter a valid https:// addons.mozilla.org or .xpi URL.")))
+            runOnMain { onResult(Result.failure(IllegalArgumentException("Enter a valid https:// addons.mozilla.org or .xpi URL."))) }
             return
         }
 
         if (normalized.startsWith("file://", ignoreCase = true)) {
             _installProgress.value = "Installing local .xpi package…"
-            rt.webExtensionController.install(normalized).accept({ ext ->
-                _installProgress.value = null
-                if (ext == null) {
-                    onResult(Result.failure(IllegalStateException("Extension installation was canceled.")))
-                } else {
-                    extensionObjects[ext.id] = ext
-                    wireActionDelegate(ext)
-                    refreshInstalled(rt)
-                    onResult(Result.success(toInfo(ext)))
-                }
-            }, { err ->
-                _installProgress.value = null
-                onResult(Result.failure(err ?: IllegalStateException("Failed to install local .xpi.")))
-            })
+            performGeckoInstall(rt, normalized, null, onResult)
             return
         }
 
-        // Download .xpi via OkHttp first with Firefox UA + redirect support, then install from staged file://
+        // Download .xpi via OkHttp on background thread, then invoke GeckoView on Main Looper
         downloadExecutor.execute {
             val dir = File(context.applicationContext.filesDir, "extensions_staging").apply { mkdirs() }
             val staged = File(dir, "ext_${System.currentTimeMillis()}.xpi")
@@ -451,26 +615,11 @@ object PipraExtensionManager {
 
                 _installProgress.value = "Verifying & installing add-on…"
                 val fileUri = Uri.fromFile(staged).toString()
-                rt.webExtensionController.install(fileUri).accept({ ext ->
-                    staged.delete()
-                    _installProgress.value = null
-                    if (ext == null) {
-                        onResult(Result.failure(IllegalStateException("Extension installation was canceled.")))
-                    } else {
-                        extensionObjects[ext.id] = ext
-                        wireActionDelegate(ext)
-                        refreshInstalled(rt)
-                        onResult(Result.success(toInfo(ext)))
-                    }
-                }, { err ->
-                    staged.delete()
-                    _installProgress.value = null
-                    onResult(Result.failure(err ?: IllegalStateException("GeckoView rejected the .xpi package.")))
-                })
+                performGeckoInstall(rt, fileUri, staged, onResult)
             } catch (e: Exception) {
                 staged.delete()
                 _installProgress.value = null
-                onResult(Result.failure(e))
+                runOnMain { onResult(Result.failure(e)) }
             }
         }
     }
@@ -483,117 +632,163 @@ object PipraExtensionManager {
     ) {
         appContext = context.applicationContext
         val rt = runtime ?: runtimeRef ?: ensureRuntime(context.applicationContext, Store(context.applicationContext)) ?: run {
-            onResult(Result.failure(IllegalStateException("Browser engine failed to initialize.")))
+            runOnMain { onResult(Result.failure(IllegalStateException("Browser engine failed to initialize."))) }
             return
         }
-        wirePromptDelegate(rt)
-        try {
-            _installProgress.value = "Staging local .xpi package…"
+
+        _installProgress.value = "Staging local .xpi package…"
+        downloadExecutor.execute {
             val dir = File(context.applicationContext.filesDir, "extensions_staging").apply { mkdirs() }
             val staged = File(dir, "ext_${System.currentTimeMillis()}.xpi")
-            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
-                staged.outputStream().use { output -> input.copyTo(output) }
-                staged.length() > 4L
-            } ?: false
-            if (!copied) {
-                staged.delete()
-                _installProgress.value = null
-                onResult(Result.failure(IllegalArgumentException("Selected .xpi file could not be read.")))
-                return
-            }
-            val header = staged.inputStream().use { ins ->
-                val arr = ByteArray(4)
-                val n = ins.read(arr)
-                if (n <= 0) ByteArray(0) else arr.copyOf(n)
-            }
-            if (!isValidXpiMagicBytes(header)) {
-                staged.delete()
-                _installProgress.value = null
-                onResult(Result.failure(IllegalArgumentException("Selected file is not a valid .xpi ZIP archive.")))
-                return
-            }
-            val fileUri = Uri.fromFile(staged).toString()
-            rt.webExtensionController.install(fileUri).accept({ ext ->
-                staged.delete()
-                _installProgress.value = null
-                if (ext == null) {
-                    onResult(Result.failure(IllegalStateException("Extension installation was canceled.")))
-                } else {
-                    extensionObjects[ext.id] = ext
-                    wireActionDelegate(ext)
-                    refreshInstalled(rt)
-                    onResult(Result.success(toInfo(ext)))
+            try {
+                val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                    staged.outputStream().use { output -> input.copyTo(output) }
+                    staged.length() > 4L
+                } ?: false
+                if (!copied) {
+                    throw IllegalArgumentException("Selected .xpi file could not be read.")
                 }
-            }, { err ->
+                val header = staged.inputStream().use { ins ->
+                    val arr = ByteArray(4)
+                    val n = ins.read(arr)
+                    if (n <= 0) ByteArray(0) else arr.copyOf(n)
+                }
+                if (!isValidXpiMagicBytes(header)) {
+                    throw IllegalArgumentException("Selected file is not a valid .xpi ZIP archive.")
+                }
+                val fileUri = Uri.fromFile(staged).toString()
+                performGeckoInstall(rt, fileUri, staged, onResult)
+            } catch (e: Exception) {
                 staged.delete()
                 _installProgress.value = null
-                onResult(Result.failure(err ?: IllegalStateException("Could not install local .xpi package.")))
-            })
-        } catch (e: Exception) {
-            _installProgress.value = null
-            onResult(Result.failure(e))
+                runOnMain { onResult(Result.failure(e)) }
+            }
         }
     }
 
     fun setEnabled(id: String, enabled: Boolean, onDone: (Boolean) -> Unit = {}) {
         val rt = runtimeRef ?: return onDone(false)
         val ext = extensionObjects[id] ?: return onDone(false)
-        val call = if (enabled) {
-            rt.webExtensionController.enable(ext, WebExtensionController.EnableSource.USER)
-        } else {
-            rt.webExtensionController.disable(ext, WebExtensionController.EnableSource.USER)
+        runOnMain {
+            val call = if (enabled) {
+                rt.webExtensionController.enable(ext, WebExtensionController.EnableSource.USER)
+            } else {
+                rt.webExtensionController.disable(ext, WebExtensionController.EnableSource.USER)
+            }
+            call.accept({ updated ->
+                if (updated != null) {
+                    extensionObjects[updated.id] = updated
+                    wireExtensionDelegates(updated)
+                }
+                refreshInstalled(rt)
+                onDone(updated != null)
+            }, { onDone(false) })
         }
-        call.accept({ updated ->
-            if (updated != null) extensionObjects[updated.id] = updated
-            refreshInstalled(rt)
-            onDone(updated != null)
-        }, { onDone(false) })
     }
 
     fun setAllowedInPrivate(id: String, allowed: Boolean, onDone: (Boolean) -> Unit = {}) {
         val rt = runtimeRef ?: return onDone(false)
         val ext = extensionObjects[id] ?: return onDone(false)
-        rt.webExtensionController.setAllowedInPrivateBrowsing(ext, allowed).accept({ updated ->
-            if (updated != null) extensionObjects[updated.id] = updated
-            refreshInstalled(rt)
-            onDone(updated != null)
-        }, { onDone(false) })
+        runOnMain {
+            rt.webExtensionController.setAllowedInPrivateBrowsing(ext, allowed).accept({ updated ->
+                if (updated != null) {
+                    extensionObjects[updated.id] = updated
+                    wireExtensionDelegates(updated)
+                }
+                refreshInstalled(rt)
+                onDone(updated != null)
+            }, { onDone(false) })
+        }
     }
 
     fun updateExtension(id: String, onDone: (Boolean) -> Unit = {}) {
         val rt = runtimeRef ?: return onDone(false)
         val ext = extensionObjects[id] ?: return onDone(false)
-        rt.webExtensionController.update(ext).accept({ updated ->
-            if (updated != null) extensionObjects[updated.id] = updated
-            refreshInstalled(rt)
-            onDone(true)
-        }, { onDone(false) })
+        runOnMain {
+            rt.webExtensionController.update(ext).accept({ updated ->
+                if (updated != null) {
+                    extensionObjects[updated.id] = updated
+                    wireExtensionDelegates(updated)
+                }
+                refreshInstalled(rt)
+                onDone(true)
+            }, { onDone(false) })
+        }
     }
 
     fun uninstall(id: String, onDone: (Boolean) -> Unit = {}) {
         val rt = runtimeRef ?: return onDone(false)
         val ext = extensionObjects[id] ?: return onDone(false)
-        rt.webExtensionController.uninstall(ext).accept({
-            extensionObjects.remove(id)
-            actions.remove(id)
-            refreshInstalled(rt)
-            onDone(true)
-        }, { onDone(false) })
+        runOnMain {
+            rt.webExtensionController.uninstall(ext).accept({
+                extensionObjects.remove(id)
+                actions.remove(id)
+                refreshInstalled(rt)
+                onDone(true)
+            }, { onDone(false) })
+        }
     }
 
     fun triggerAction(id: String): Boolean {
         val action = actions[id] ?: return false
-        action.click()
+        runOnMain {
+            try {
+                action.click()
+            } catch (_: Throwable) {}
+        }
         return true
     }
 
-    fun updateActiveSession(session: GeckoSession, active: Boolean) {
-        try {
-            runtimeRef?.webExtensionController?.setTabActive(session, active)
-        } catch (_: Exception) {}
+    fun openExtensionActionOrOptions(id: String): Boolean {
+        val action = actions[id]
+        if (action != null) {
+            runOnMain {
+                try {
+                    action.click()
+                } catch (_: Throwable) {}
+            }
+            return true
+        }
+        val optionsUrl = extensionObjects[id]?.metaData?.optionsPageUrl?.takeIf { it.isNotBlank() }
+        if (optionsUrl != null) {
+            val opener = tabOpener ?: return false
+            runOnMain { opener(optionsUrl) }
+            return true
+        }
+        return false
     }
 
-    private fun wireActionDelegate(ext: WebExtension) {
+    fun updateActiveSession(session: GeckoSession, active: Boolean) {
+        runOnMain {
+            try {
+                runtimeRef?.webExtensionController?.setTabActive(session, active)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun wireExtensionDelegates(ext: WebExtension) {
+        ext.setTabDelegate(object : WebExtension.TabDelegate {
+            override fun onNewTab(
+                source: WebExtension,
+                createDetails: WebExtension.CreateTabDetails
+            ): GeckoResult<GeckoSession> {
+                val res = GeckoResult<GeckoSession>()
+                runOnMain {
+                    val active = createDetails.active != false
+                    val session = sessionCreator?.invoke(active, createDetails.url)
+                    res.complete(session)
+                }
+                return res
+            }
+
+            override fun onOpenOptionsPage(source: WebExtension) {
+                val optionsUrl = source.metaData.optionsPageUrl?.takeIf { it.isNotBlank() } ?: return
+                runOnMain {
+                    tabOpener?.invoke(optionsUrl)
+                }
+            }
+        })
+
         ext.setActionDelegate(object : WebExtension.ActionDelegate {
             override fun onBrowserAction(
                 extension: WebExtension,
@@ -620,7 +815,9 @@ object PipraExtensionManager {
                 val popupSession = GeckoSession()
                 runtimeRef?.let { popupSession.open(it) }
                 _pendingPopup.value = PendingExtensionPopup(extension, popupSession)
-                popupHandler?.invoke(extension, popupSession)
+                runOnMain {
+                    popupHandler?.invoke(extension, popupSession)
+                }
                 return GeckoResult.fromValue(popupSession)
             }
 
